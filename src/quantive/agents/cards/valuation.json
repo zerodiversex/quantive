@@ -1,0 +1,8 @@
+{
+  "id": "lynch_v1",
+  "slot": "valuation",
+  "kind": "engine",
+  "runner": "lynch_valuation",
+  "steps": ["read_the_category", "write_the_score"],
+  "tools": []
+}

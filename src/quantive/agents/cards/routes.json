@@ -1,0 +1,10 @@
+{
+  "classify": {"default": "lynch_v1"},
+  "valuation": {"default": "lynch_v1"},
+  "business": {"default": "business_v1"},
+  "forensic": {"default": "forensic_v1"},
+  "growth": {"default": "growth_v1"},
+  "story": {"default": "story_v1"},
+  "review": {"default": "review_v1"},
+  "committee": {"default": "committee_v1"}
+}

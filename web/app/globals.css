@@ -1,0 +1,159 @@
+@import "tailwindcss";
+
+:root {
+  --background: #07080a;
+  --foreground: #e7e4dc;
+  --rule: #2c3138;
+  --amber: #e4a15a;
+  --signal: #8fd8ff;
+  --good: #3ddc97;
+  --bad: #ff6b5a;
+  --muted: #8b9088;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-brass: var(--amber);
+  --color-signal: var(--signal);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-muted: var(--muted);
+  --color-rule: var(--rule);
+  --color-panel: #0c0e11;
+  --color-ink: #07080a;
+  --color-paper: #e7e4dc;
+  --color-row: #12151a;
+  --color-stone: #c8c2b4;
+  --color-lilac: #d7c4ff;
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background-color: var(--background);
+  background-image:
+    linear-gradient(rgb(143 216 255 / 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(143 216 255 / 0.035) 1px, transparent 1px);
+  background-size: 56px 56px;
+  color: var(--foreground);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+textarea,
+select,
+button {
+  font-family: inherit;
+}
+
+::selection {
+  background: var(--amber);
+  color: #07080a;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--amber) #07080a;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track,
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: var(--amber);
+    border-radius: 0;
+  }
+
+  *::-webkit-scrollbar-thumb:hover,
+  *::-webkit-scrollbar-thumb:active {
+    background: var(--signal);
+  }
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 1px solid var(--amber);
+  outline-offset: 2px;
+}
+
+.company-panel {
+  display: none;
+}
+
+.company-tabs:not(:has(:target)) .company-panel-overview,
+.company-tabs:has(#overview:target) .company-panel-overview,
+.company-tabs:has(#financials:target) .company-panel-financials,
+.company-tabs:has(#valuation:target) .company-panel-valuation,
+.company-tabs:has(#business:target) .company-panel-business,
+.company-tabs:has(#growth:target) .company-panel-growth,
+.company-tabs:has(#risks:target) .company-panel-risks,
+.company-tabs:has(#thesis:target) .company-panel-thesis,
+.company-tabs:has(#sources:target) .company-panel-sources,
+.company-tabs:has(#history:target) .company-panel-history {
+  display: block;
+}
+
+.company-tab {
+  border: 1px solid transparent;
+  color: var(--amber);
+}
+
+.company-tabs:not(:has(:target)) a[href="#overview"],
+.company-tabs:has(#overview:target) a[href="#overview"],
+.company-tabs:has(#financials:target) a[href="#financials"],
+.company-tabs:has(#valuation:target) a[href="#valuation"],
+.company-tabs:has(#business:target) a[href="#business"],
+.company-tabs:has(#growth:target) a[href="#growth"],
+.company-tabs:has(#risks:target) a[href="#risks"],
+.company-tabs:has(#thesis:target) a[href="#thesis"],
+.company-tabs:has(#sources:target) a[href="#sources"],
+.company-tabs:has(#history:target) a[href="#history"] {
+  border-color: var(--signal);
+  background: #0c0e11;
+  color: var(--signal);
+}
+
+.company-tabs:not(:has(:target)) a[href="#overview"]::before,
+.company-tabs:has(#overview:target) a[href="#overview"]::before,
+.company-tabs:has(#financials:target) a[href="#financials"]::before,
+.company-tabs:has(#valuation:target) a[href="#valuation"]::before,
+.company-tabs:has(#business:target) a[href="#business"]::before,
+.company-tabs:has(#growth:target) a[href="#growth"]::before,
+.company-tabs:has(#risks:target) a[href="#risks"]::before,
+.company-tabs:has(#thesis:target) a[href="#thesis"]::before,
+.company-tabs:has(#sources:target) a[href="#sources"]::before,
+.company-tabs:has(#history:target) a[href="#history"]::before {
+  content: "> ";
+}
+
+.command:focus-within {
+  border-color: var(--amber);
+}
+
+.command textarea:focus,
+.command textarea:focus-visible,
+select:focus,
+select:focus-visible {
+  outline: none;
+}
+
+textarea::placeholder {
+  color: var(--muted);
+}

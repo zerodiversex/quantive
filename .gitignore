@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.coverage
+htmlcov/
+
+# Local saved state. The app recreates these.
+data/cache/
+data/companies/
+data/logs/
+data/runs/
+data/classifications.csv
+data/classifications.parquet
+data/book.json
+data/screen.json
+data/backtest.json
+
+# Node
+node_modules/
+web/node_modules/
+web/.next/
+web/out/
+*.tsbuildinfo
+
+# Secrets and the local Neon link
+.env
+.env.*
+!.env.example
+.neon
+*.pem
+
+# Logs, OS, editors
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+.vercel
