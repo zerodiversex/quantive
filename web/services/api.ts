@@ -2,8 +2,12 @@ import { BookRecord, CompanyRecord, Row, ScreenLine, ThesisLine, Todo } from "..
 
 const API = "/quantive-api";
 
+function serverApi(): string {
+  return (process.env.QUANTIVE_API_ORIGIN || "http://127.0.0.1:8000").replace(/\/$/, "");
+}
+
 function companyUrl(ticker: string): string {
-  const root = typeof window === "undefined" ? "http://127.0.0.1:8000" : API;
+  const root = typeof window === "undefined" ? serverApi() : API;
   return `${root}/companies/${encodeURIComponent(ticker)}`;
 }
 

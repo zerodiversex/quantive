@@ -1,4 +1,8 @@
+import path from "node:path";
 import type { NextConfig } from "next";
+
+const apiOrigin = (process.env.QUANTIVE_API_ORIGIN || "http://127.0.0.1:8000").replace(/\/$/, "");
+const appRoot = path.join(__dirname);
 
 const nextConfig: NextConfig = {
   experimental: {
@@ -9,14 +13,16 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/quantive-api/:path*",
-        destination: "http://127.0.0.1:8000/:path*",
+        destination: `${apiOrigin}/:path*`,
       },
     ];
   },
   cacheComponents: true,
   partialPrefetching: true,
   reactCompiler: true,
+  outputFileTracingRoot: appRoot,
   turbopack: {
+    root: appRoot,
     rules: {
       "*.css": {
         loaders: ["@tailwindcss/turbopack"],
