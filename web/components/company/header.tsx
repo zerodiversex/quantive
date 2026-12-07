@@ -16,6 +16,9 @@ export function CompanyHeader({ company }: { company: CompanyRecord }) {
         <Link href="/" className="text-brass hover:text-signal">
           Quantive
         </Link>
+        <Link href="/flow" className="ml-3 text-muted hover:text-signal">
+          Flow
+        </Link>
       </p>
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule pb-3">
         <div>

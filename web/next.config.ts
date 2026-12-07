@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   experimental: {
-    // A sample classify reads filings and can run past the 30s proxy default.
-    proxyTimeout: 180_000,
+    // A six-name sample takes several minutes. The proxy default closes it at 30s.
+    proxyTimeout: 1_800_000,
   },
   async rewrites() {
     return [

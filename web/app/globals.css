@@ -157,3 +157,31 @@ select:focus-visible {
 textarea::placeholder {
   color: var(--muted);
 }
+
+.quantive-flow .react-flow {
+  --xy-background-color: #07080a;
+  --xy-background-pattern-dots-color: #2c3138;
+}
+
+.quantive-flow .react-flow__controls {
+  border: 1px solid var(--rule);
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.quantive-flow .react-flow__controls-button {
+  background: var(--color-panel, #0c0e11);
+  border-bottom: 1px solid var(--rule);
+  fill: var(--foreground);
+}
+
+.quantive-flow .react-flow__controls-button:hover {
+  background: #12151a;
+}
+
+.quantive-flow .flow-handle {
+  width: 7px;
+  height: 7px;
+  background: var(--signal);
+  border: 0;
+}
