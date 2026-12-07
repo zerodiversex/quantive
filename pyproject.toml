@@ -15,6 +15,9 @@ dependencies = [
 [project.scripts]
 quantive = "quantive.cli:main"
 
+[tool.vercel]
+entrypoint = "quantive.api:app"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

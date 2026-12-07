@@ -3,12 +3,15 @@ import { BookRecord, CompanyRecord, Row, ScreenLine, ThesisLine, Todo } from "..
 const API = "/quantive-api";
 
 function serverApi(): string {
-  return (process.env.QUANTIVE_API_ORIGIN || "http://127.0.0.1:8000").replace(/\/$/, "");
+  // QUANTIVE_API_URL is injected by the Vercel service binding. Do not set it.
+  const bound = process.env.QUANTIVE_API_URL || process.env.QUANTIVE_API_ORIGIN || "http://127.0.0.1:8000";
+  return bound.replace(/\/$/, "");
 }
 
 function companyUrl(ticker: string): string {
-  const root = typeof window === "undefined" ? serverApi() : API;
-  return `${root}/companies/${encodeURIComponent(ticker)}`;
+  const path = `/companies/${encodeURIComponent(ticker)}`;
+  if (typeof window === "undefined") return new URL(path, serverApi()).toString();
+  return `${API}${path}`;
 }
 
 export async function loadCompany(ticker: string): Promise<CompanyRecord | null> {

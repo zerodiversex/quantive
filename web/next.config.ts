@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
     proxyTimeout: 1_800_000,
   },
   async rewrites() {
+    // Local next dev only. On Vercel, vercel.json routes /quantive-api to the app service.
     return [
       {
         source: "/quantive-api/:path*",
