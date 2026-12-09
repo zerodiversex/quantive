@@ -3,6 +3,7 @@
 from datetime import date
 
 import pytest
+from pydantic import ValidationError
 
 from quantive.book import build_book
 from quantive.committee import KILL_MENU, decide_row
@@ -16,6 +17,7 @@ from quantive.models import (
     EvidenceQuote,
     FilingResearch,
     FundDecision,
+    IndustryDecision,
     RecordState,
     Story,
 )
@@ -142,7 +144,8 @@ def test_a_material_review_retries_once():
 
     review_row(row)
     assert row.material is True
-    assert row.confidence == "high"
+    assert row.category == "stalwart"
+    assert row.confidence == "medium"
     if row.material and row.retries == 0:
         row.retries = 1
         rerun()
@@ -154,23 +157,72 @@ def test_a_material_review_retries_once():
     assert calls["n"] == 1
 
 
-def test_a_bank_is_blocked_and_not_initiated(tmp_path):
+def test_a_bank_review_skips_cash_flow_and_debt():
+    decision = IndustryDecision(
+        playbook="bank",
+        industry="Banking",
+        sub_industry="Universal bank",
+        end_market="stable",
+        basis="collects deposits",
+        description_hash="hash",
+    )
+    scores = score_row(ClassificationRow(ticker="GLE.PA", category="unclassified"))
+    quiet = ClassificationRow(
+        ticker="GLE.PA",
+        category="unclassified",
+        category_label="Unclassified",
+        confidence="low",
+        research_confidence="low",
+        inputs={"eps_cagr_3y": 0.657, "free_cash_flow": -29.0, "debt_history": [10.0, 8.0]},
+        industry_decision=decision,
+        scores=scores,
+    )
+    review_row(quiet)
+    assert quiet.review is not None
+    assert quiet.review.status == "clear"
+    assert quiet.material is False
+
+    uncovered = quiet.model_copy(deep=True)
+    uncovered.flags = ["dividend_uncovered"]
+    review_row(uncovered)
+    assert uncovered.review is not None
+    assert uncovered.review.status == "flagged"
+    assert any("dividend" in check.casefold() for check in uncovered.review.checks)
+
+    told = quiet.model_copy(deep=True)
+    told.story = Story(status="written", headline="This is a fast grower.", story="Growth.")
+    review_row(told)
+    assert told.review is not None
+    assert told.review.status == "flagged"
+    assert any("fast grower" in check.casefold() for check in told.review.checks)
+
+
+def test_a_bank_with_numbers_is_classified_and_can_be_initiated(tmp_path):
     bank = _industrial("BNP.PA", industry="Banks - Regional")
     provider, fx = _provider({"BNP.PA": bank})
+
+    def reader(row):
+        return FilingText(text="The group collects deposits.", period_end="2024-12-31", entity="BNP")
+
     run = run_classification(
         ["BNP.PA"],
         provider,
         fx,
         tmp_path,
-        narrator=lambda row: Story(status="skipped", note="No classification to explain."),
-        reader=lambda row: (_ for _ in ()).throw(AssertionError("no filing")),
+        narrator=lambda row: Story(status="skipped", note="No classification to explain.", draft="fallback"),
+        reader=reader,
+        examiner=lambda prompt: {"observations": []},
         news=lambda ticker: [],
     )
     row = run.rows[0]
-    assert row.state == RecordState.blocked
-    assert row.category is None
-    assert row.scores is None
-    assert row.fund.action == "pass"
+    assert row.state != RecordState.blocked
+    assert row.category == "stalwart"
+    assert row.industry_decision is not None and row.industry_decision.playbook == "bank"
+    assert "financial" in row.flags
+    assert row.pegy is not None
+    assert row.scores is not None and row.scores.valuation.score is None
+    assert "Debt to equity" not in " ".join(row.scores.financials.evidence)
+    assert "initiate" not in row.fund.allowed
 
 
 def test_the_book_weights_only_initiations_and_holds_the_caps():
@@ -308,13 +360,72 @@ def test_a_committee_draft_outside_the_mandate_is_dropped():
         scores=score_row(ClassificationRow(ticker="FAST.PA", category="fast_grower", pegy=2)),
     )
     assert "initiate" not in allowed_actions(row)
+    with pytest.raises(ValidationError):
+        CommitteeOutput(action="initiate", thesis="Buy at 99.", kill_criteria=["not_a_criterion"], conviction="high")
     decision = decide_row(
         row,
-        CommitteeOutput(action="initiate", thesis="Buy at 99.", kill_criteria=["not_a_criterion"], conviction="high"),
+        CommitteeOutput(action="initiate", thesis="Buy at 99.", kill_criteria=["quality_drop"], conviction="high"),
     )
     assert decision.action == "watch"
     assert "99" not in decision.thesis
     assert all(item in KILL_MENU for item in decision.kill_criteria)
+
+
+def test_conviction_and_liquidity_scale_weight_inside_the_cap():
+    def row(ticker: str, conviction: str | None, adv: float | None, discount: float | None = None) -> ClassificationRow:
+        inputs: dict = {}
+        if adv is not None:
+            inputs["average_daily_value"] = adv
+        if discount is not None:
+            inputs["discount_to_base"] = discount
+        return ClassificationRow(
+            ticker=ticker,
+            category="stalwart",
+            sector="Technology",
+            country="FR",
+            inputs=inputs,
+            fund=FundDecision(action="initiate", allowed=["pass", "watch", "initiate"], conviction=conviction),
+        )
+
+    book = build_book(
+        [
+            row("HIGH.PA", "high", 1_000_000),
+            row("MID.PA", "medium", 1_000_000),
+            row("LOW.PA", "low", 1_000_000),
+            row("MISS.PA", "high", None),
+            row("THIN.PA", "high", 5),
+        ]
+    )
+    weights = {line.ticker: line.weight for line in book.lines}
+    notes = {line.ticker: line.note for line in book.lines}
+    assert weights["HIGH.PA"] == 0.04
+    assert weights["MID.PA"] == pytest.approx(0.024)
+    assert weights["LOW.PA"] == 0
+    assert weights["MISS.PA"] == 0.04
+    assert notes["MISS.PA"] == "Average daily value is unknown."
+    assert weights["THIN.PA"] == 0.01
+    assert notes["THIN.PA"] == "Average daily value is small."
+
+
+def test_a_larger_discount_is_funded_before_a_later_name():
+    rows = []
+    for ticker in ("A.PA", "B.PA", "C.PA", "D.PA", "E.PA", "Z.PA"):
+        inputs = {"average_daily_value": 1_000_000}
+        if ticker == "Z.PA":
+            inputs["discount_to_base"] = 0.5
+        rows.append(
+            ClassificationRow(
+                ticker=ticker,
+                category="stalwart",
+                sector="Technology",
+                country="FR",
+                inputs=inputs,
+                fund=FundDecision(action="initiate", allowed=["pass", "watch", "initiate"], conviction="high"),
+            )
+        )
+    weights = {line.ticker: line.weight for line in build_book(rows).lines}
+    assert weights["Z.PA"] == 0.04
+    assert sum(weights.values()) == pytest.approx(0.20)
 
 
 def test_fewer_than_eight_initiations_are_not_grossed_up():
@@ -322,7 +433,7 @@ def test_fewer_than_eight_initiations_are_not_grossed_up():
         ticker="OR.PA",
         category="stalwart",
         country="FR",
-        inputs={"average_daily_value": 5},
+        inputs={"average_daily_value": 1_000_000},
         fund=FundDecision(action="initiate", allowed=["pass", "watch", "initiate"]),
     )
     book = build_book([row])

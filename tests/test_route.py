@@ -42,14 +42,16 @@ def test_five_year_growth_sits_beside_the_three_year_label():
     assert snapshot.eps_cagr_3y == snapshot.revenue_cagr_3y
     assert abs(snapshot.eps_cagr_3y - 0.10) < 0.01
     assert abs(snapshot.eps_cagr_5y - 0.10) < 0.01
-    assert snapshot.net_debt == 10
+    assert snapshot.net_debt == 50
     assert snapshot.fcf_to_ebitda == 0.4
     assert snapshot.shares == 10
     assert snapshot.share_change == 0.25
-    assert abs(snapshot.roic - (20 * 0.8) / 90) < 1e-9
-    assert "not subtracted" in snapshot.debt_note
+    assert abs(snapshot.roic - (20 * 0.8) / 130) < 1e-9
+    assert "included in total debt" in snapshot.debt_note
     assert "Project-finance debt is 50" in snapshot.debt_note
-    assert snapshot.total_debt == 20
+    assert snapshot.total_debt == 60
+    assert snapshot.roic_note is None
+    assert snapshot.industry_class == "unknown"
 
 
 def test_parser_keeps_cash_flow_shares_and_leaves_leases_beside_debt():
@@ -111,7 +113,7 @@ def test_review_flags_weak_cash_and_does_not_relabel():
     )
     review_row(row, bear=lambda checks: checks + " and the category should be a turnaround. 99")
     assert row.category == "fast_grower"
-    assert row.confidence == "high"
+    assert row.confidence == "medium"
     assert row.research_confidence == "medium"
     assert row.review.status == "flagged"
     assert any("free cash flow" in line for line in row.review.checks)

@@ -32,21 +32,26 @@ const nodeTypes = { step: StepNode, slot: SlotNode, mark: MarkNode };
 
 export function FlowChart() {
   const [ready, setReady] = useState(false);
+  const [zoom, setZoom] = useState(0.45);
   const [selected, setSelected] = useState("step:research");
   const graph = useMemo(() => buildGraph(selected), [selected]);
   const detail = detailFor(selected);
 
-  useEffect(() => setReady(true), []);
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 40rem)").matches;
+    setZoom(wide ? 0.82 : 0.45);
+    setReady(true);
+  }, []);
 
   return (
     <div className="mt-6">
-      <div className="quantive-flow h-[58vh] min-h-[520px] border border-rule bg-background">
+      <div className="quantive-flow h-[70vh] min-h-80 w-full border border-rule bg-background sm:h-[58vh] sm:min-h-[520px]">
         {ready ? (
         <ReactFlow
           nodes={graph.nodes}
           edges={graph.edges}
           nodeTypes={nodeTypes}
-          defaultViewport={{ x: 28, y: 16, zoom: 0.82 }}
+          defaultViewport={{ x: 12, y: 12, zoom }}
           minZoom={0.28}
           maxZoom={1.4}
           nodesDraggable={false}
@@ -55,7 +60,7 @@ export function FlowChart() {
           proOptions={{ hideAttribution: true }}
           onNodeClick={(_, node) => setSelected(node.id)}
         >
-          <Background color="#2c3138" gap={28} size={1} />
+          <Background color="var(--rule)" gap={28} size={1} />
           <Controls showInteractive={false} />
         </ReactFlow>
         ) : null}
@@ -220,7 +225,7 @@ function Detail({ detail }: { detail: { title: string; summary: string; example:
     <section className="mt-4 border border-rule bg-panel p-3">
       <div className="grid gap-4 lg:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
         <div>
-          <p className="text-[0.7rem] tracking-[0.16em] text-brass uppercase">Selected</p>
+          <p className="text-[0.7rem] tracking-[0.16em] text-brass"># selected</p>
           <h2 className="mt-2 text-sm">{detail.title}</h2>
           <p className="mt-2 text-xs leading-5 text-stone">{detail.summary}</p>
         </div>
@@ -296,7 +301,7 @@ function kindClass(kind: SlotKind) {
 }
 
 function kindStroke(kind: SlotKind) {
-  if (kind === "engine") return "#8fd8ff";
-  if (kind === "draft") return "#e4a15a";
-  return "#8b9088";
+  if (kind === "engine") return "var(--signal)";
+  if (kind === "draft") return "var(--amber)";
+  return "var(--muted)";
 }

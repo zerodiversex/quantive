@@ -104,17 +104,39 @@ def test_unclassified_has_no_valuation_formula():
     assert scores.financials.score == 10
 
 
-def test_a_bank_is_not_scored_on_the_industrial_balance_sheet():
+def test_a_bank_is_scored_on_the_industrial_ratios_and_names_the_gap():
     scores = score_row(
         _row(
-            "unclassified",
+            "stalwart",
             flags=["financial"],
             operating_margin=0.2,
             debt_to_equity=0.2,
             net_cash_to_market_cap=0.3,
+            peg=0.8,
+            trailing_pe=10,
         )
     )
-    assert scores.financials.score is None
+    assert scores.financials.score == 10
+    assert scores.valuation.score is not None
+    assert any("Capital and bad-loan" in line for line in scores.financials.evidence)
+
+
+def test_a_base_case_below_the_price_cuts_an_attractive_pegy():
+    cheap = score_row(_row("fast_grower", peg=0.5, pegy=0.4))
+    dear_row = _row(
+        "fast_grower",
+        peg=0.5,
+        pegy=0.4,
+        price=40,
+        eps_latest=2,
+        eps_cagr_3y=0.2,
+        dividend_yield=0.02,
+    )
+    dear = score_row(dear_row)
+    assert cheap.valuation.score == 8
+    assert dear.valuation.score == 6
+    assert any("Discount to base" in line for line in dear.valuation.evidence)
+    assert dear_row.inputs["discount_to_base"] < 0
 
 
 def test_a_quote_that_is_not_in_the_filing_is_dropped():
@@ -211,14 +233,6 @@ def test_swiss_listings_and_banks_do_not_call_the_reader():
     assert swiss.research.status == "missing"
     assert swiss.research.note == "Swiss listings are outside this index."
     assert swiss.scores.quality.score is None
-
-    bank = _ready("unclassified", "medium", ticker="BNP.PA", name="BNP Paribas", flags=["financial"])
-    attach_filing(bank, reader)
-    assert called == []
-    assert bank.category == "unclassified"
-    assert bank.research.status == "not_applicable"
-    assert bank.research.note == "A bank filing is not read yet."
-    assert bank.scores.quality.evidence == ["A bank filing is not read yet."]
 
 
 def test_a_found_filing_stays_blank_without_a_key(monkeypatch):

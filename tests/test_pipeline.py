@@ -1,3 +1,6 @@
+import json
+import threading
+import time
 from datetime import date, datetime
 
 import pandas as pd
@@ -248,8 +251,8 @@ def test_api_classifies_with_a_fake_provider(tmp_path):
     assert rows["BROKEN.PA"]["scores"] is None
     assert rows["OR.PA"]["story"]["headline"] == "This should be a fast grower."
     assert rows["OR.PA"]["story"]["status"] == "written"
-    assert rows["OR.PA"]["pegy_band"] == "okay"
-    assert rows["OR.PA"]["pegy"] == pytest.approx(10 / 15)
+    assert rows["OR.PA"]["pegy_band"] == "fair"
+    assert rows["OR.PA"]["pegy"] == pytest.approx(10 / 13)
     assert rows["BROKEN.PA"]["error"] == "no statements"
     assert rows["BROKEN.PA"]["category"] is None
     assert (tmp_path / "classifications.csv").exists()
@@ -362,6 +365,92 @@ def test_research_scores_only_an_unsettled_name(tmp_path):
     assert todos["backtest"].status.value == "completed"
 
 
+def test_a_step_is_saved_while_it_is_running(tmp_path, monkeypatch):
+    copies: list[str] = []
+    monkeypatch.setattr("quantive.db.copy_saved", lambda *args, **kwargs: copies.append(args[0]))
+    run = Run(tmp_path, ["SAP.DE"])
+    seen: dict[str, str] = {}
+
+    def worker(task_id: str):
+        def run_task() -> str:
+            if task_id == "load":
+                run.note("SAP.DE · Statements · loading the current report")
+                payload = json.loads((tmp_path / "runs" / f"{run.record.id}.json").read_text(encoding="utf-8"))
+                current = next(item for item in payload["todos"] if item["id"] == "load")
+                seen["status"] = current["status"]
+                seen["detail"] = current["detail"]
+            return "ok"
+
+        return run_task
+
+    manage(run, {task.id: worker(task.id) for task in TASKS})
+    assert seen == {
+        "status": "in_progress",
+        "detail": "SAP.DE · Statements · loading the current report",
+    }
+    assert copies == []
+    finished = json.loads((tmp_path / "runs" / f"{run.record.id}.json").read_text(encoding="utf-8"))
+    load = next(item for item in finished["todos"] if item["id"] == "load")
+    assert load["status"] == "completed"
+    assert load["detail"] == "ok"
+    run.finish()
+    assert copies == ["run"]
+
+
+def test_classify_start_shows_the_step_before_the_run_finishes(tmp_path):
+    template = _listed("OR.PA")
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowProvider:
+        def snapshot(self, ticker: str, as_of: date | None = None) -> RawFinancials:
+            started.set()
+            assert release.wait(5)
+            return RawFinancials(**{**template.to_dict(), "ticker": ticker})
+
+    class FakeFx:
+        def eur_per_unit(self, currency: str | None, day: date | None = None) -> float:
+            return 1
+
+    client = TestClient(
+        create_app(
+            provider=SlowProvider(),
+            fx=FakeFx(),
+            output_dir=tmp_path,
+            narrator=lambda row: Story(status="skipped", note="No story in this test."),
+            reader=lambda row: FilingText(text="The company sells paint.", period_end="2024-12-31", entity="OR"),
+            examiner=lambda prompt: {"observations": []},
+            news=lambda ticker: [],
+        )
+    )
+    try:
+        response = client.post("/classify/start", json={"tickers": ["OR.PA"]})
+        assert response.status_code == 200
+        run_id = response.json()["id"]
+        assert started.wait(5)
+        mid = client.get(f"/runs/{run_id}")
+        assert mid.status_code == 200
+        body = mid.json()
+        assert body["status"] == "in_progress"
+        todos = {todo["id"]: todo for todo in body["todos"]}
+        assert todos["load"]["status"] == "in_progress"
+        assert todos["load"]["detail"] == "OR.PA · Statements · loading the current report"
+        assert todos["resolve"]["status"] == "completed"
+        release.set()
+        finished = body
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            finished = client.get(f"/runs/{run_id}").json()
+            if finished["status"] in {"completed", "failed"}:
+                break
+            time.sleep(0.05)
+        assert finished["status"] == "completed"
+        assert finished["rows"][0]["ticker"] == "OR.PA"
+        assert finished["todos"][-1]["status"] == "completed"
+    finally:
+        release.set()
+
+
 def test_the_manager_stops_after_a_failed_task(tmp_path):
     run = Run(tmp_path, ["SAP.DE"])
     called: list[str] = []
@@ -401,3 +490,97 @@ def test_the_manager_does_not_call_a_waiting_task(tmp_path):
         task.id for task in TASKS
     ]
     assert called == [task.id for task in TASKS]
+
+
+def _listed(ticker: str) -> RawFinancials:
+    series = _growing(0.12)
+    return RawFinancials(
+        ticker=ticker,
+        name=ticker,
+        industry="Household & Personal Products",
+        currency="EUR",
+        market_cap=20_000_000_000,
+        dividend_yield=0.03,
+        trailing_pe=12,
+        diluted_eps=series,
+        total_revenue=[value * 100 for value in series],
+        operating_income=[12, 11, 10, 9],
+        cash=10,
+        total_debt=4,
+        equity=80,
+    )
+
+
+def test_one_ticker_failing_does_not_fail_the_run(tmp_path, monkeypatch):
+    class Provider:
+        def snapshot(self, ticker: str, as_of: date | None = None) -> RawFinancials:
+            return _listed(ticker)
+
+    class Fx:
+        def eur_per_unit(self, currency: str | None, day: date | None = None) -> float:
+            return 1
+
+    from quantive import pipeline as pipeline_module
+
+    original = pipeline_module._score_one
+
+    def score_one(row, log, registry=None):
+        if row.ticker == "BAD.PA":
+            raise RuntimeError("score broke")
+        return original(row, log, registry)
+
+    monkeypatch.setattr(pipeline_module, "_score_one", score_one)
+    run = run_classification(
+        ["OR.PA", "BAD.PA"],
+        Provider(),
+        Fx(),
+        tmp_path,
+        narrator=lambda row: Story(status="skipped", note="No classification to explain."),
+        reader=lambda row: FilingText(text="The company sells only paint.", period_end="2024-12-31", entity=row.ticker),
+        examiner=lambda prompt: {"observations": [{"kind": "single_business", "quote": "sells only paint"}]},
+        news=lambda ticker: [],
+    )
+    rows = {row.ticker: row for row in run.rows}
+    assert run.status == StepStatus.completed
+    assert rows["OR.PA"].category == "stalwart"
+    assert rows["BAD.PA"].error == "score broke"
+    assert {todo.id: todo.status for todo in run.todos}["research"] == StepStatus.completed
+
+
+def test_a_screen_run_skips_model_drafts(tmp_path):
+    class Provider:
+        def snapshot(self, ticker: str, as_of: date | None = None) -> RawFinancials:
+            return _listed(ticker)
+
+    class Fx:
+        def eur_per_unit(self, currency: str | None, day: date | None = None) -> float:
+            return 1
+
+    def narrator(row):
+        raise AssertionError("screen run called the story")
+
+    run = run_classification(
+        ["OR.PA"],
+        Provider(),
+        Fx(),
+        tmp_path,
+        narrator=narrator,
+        depth="screen",
+    )
+    assert run.status == StepStatus.completed
+    assert run.rows[0].category == "stalwart"
+    assert run.rows[0].scores is not None
+    assert run.rows[0].story is None
+    details = {todo.id: todo.detail for todo in run.todos}
+    assert details["story"] == "Skipped. Screen run."
+    assert details["research"] == "Skipped. Screen run."
+
+
+def test_classify_one_rejects_more_than_one_name(tmp_path):
+    client = TestClient(create_app(output_dir=tmp_path))
+    comma = client.post("/classify/one", json={"ticker": "ENEL.MI, OR.PA"})
+    space = client.post("/classify/one", json={"ticker": "ENEL.MI OR.PA"})
+    empty = client.post("/classify/one", json={"ticker": "  "})
+    assert comma.status_code == 400
+    assert space.status_code == 400
+    assert empty.status_code == 400

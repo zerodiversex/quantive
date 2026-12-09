@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Literal
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -11,28 +12,9 @@ from quantive.filings import FilingMissing, FilingText, outside_index_note
 from quantive.models import ClassificationRow, EvidenceQuote, FilingResearch, ScorePart
 from quantive.reads import business_from_row, growth_from_row
 from quantive.score import FILING_REJECTED, FILING_SOURCE, quality_from_observations
-from quantive.story import ANTHROPIC_URL, ANTHROPIC_VERSION, STORY_MODEL, read_api_key
+from quantive.story import ANTHROPIC_URL, ANTHROPIC_VERSION, STORY_MODEL, read_api_key, strict_schema
 
-SYSTEM = """You read one annual report and list only the facts below. Quote the report. Do not score the company and do not name a Lynch category.
-
-Return observations. Each observation has a kind and a quote.
-The quote is copied from the report, at least a short clause, and contains the fact.
-If a fact is not in the report, omit it.
-
-Kinds:
-- single_business: the company describes one main activity
-- many_businesses: the company describes several unrelated activities
-- customer_concentration: one customer or a small number of customers account for a large share of sales
-- going_concern: the report raises substantial doubt about continuing as a going concern
-- audit_warning: the auditor's opinion is qualified, adverse, or a disclaimer, or the report states an emphasis of matter on the audit
-- one_off: earnings include a gain or charge the report calls one-off, non-recurring, or exceptional
-- working_capital_warning: the report says inventory or receivables rose in a way that is a concern
-- management_target: the report states a revenue, margin, or earnings target for a named year
-
-If none apply, return an empty list.
-"""
-
-_KINDS = [
+_KINDS = (
     "single_business",
     "many_businesses",
     "customer_concentration",
@@ -41,13 +23,22 @@ _KINDS = [
     "one_off",
     "working_capital_warning",
     "management_target",
-]
+)
+_ALL_KINDS = _KINDS + (
+    "cet1",
+    "cost_of_risk",
+    "tangible_book",
+    "bad_loans",
+    "take_rate",
+    "takes_deposits",
+)
+_Kind = Literal.__getitem__(_ALL_KINDS)
 ANNUAL_SOURCE = "esef annual report"
 HALF_YEAR_SOURCE = "esef half-year report"
 
 
 class _Observation(BaseModel):
-    kind: str
+    kind: _Kind
     quote: str
 
 
@@ -110,7 +101,7 @@ def _read_filing(row: ClassificationRow, reader, examiner) -> None:
         return
 
     try:
-        raw = caller(_prompt(found.text))
+        raw = caller(_prompt(found.text, _kinds_for(row)))
         draft = _Draft.model_validate(raw)
     except (ValidationError, TypeError, ValueError, QualityUnavailable):
         note = "The filing was read, and the quality read failed."
@@ -126,7 +117,7 @@ def _read_filing(row: ClassificationRow, reader, examiner) -> None:
     observations = [{"kind": item.kind, "quote": item.quote} for item in draft.observations]
     part = quality_from_observations(observations, found.text)
     _keep_quality(row, part)
-    accepted = _accepted(observations, found.text, ANNUAL_SOURCE, found.period_end)
+    accepted = _accepted(observations, found.text, ANNUAL_SOURCE, found.period_end, _kinds_for(row))
     if part.score is None:
         note = FILING_REJECTED
     else:
@@ -143,10 +134,6 @@ def _read_filing(row: ClassificationRow, reader, examiner) -> None:
 
 
 def _gate(row: ClassificationRow) -> FilingResearch | None:
-    if "financial" in row.flags:
-        return FilingResearch(status="not_applicable", note="A bank filing is not read yet.")
-    if "reit" in row.flags or "holding" in row.flags:
-        return FilingResearch(status="not_applicable", note="This statement model is not read yet.")
     outside = outside_index_note(row.ticker)
     if outside:
         return FilingResearch(status="missing", note=outside)
@@ -183,14 +170,33 @@ def _sections(row: ClassificationRow) -> None:
     row.growth = growth_from_row(row)
 
 
-def _accepted(observations: list[dict], text: str, source: str, period_end: str) -> list[EvidenceQuote]:
+def _kinds_for(row: ClassificationRow) -> list[str]:
+    from quantive.playbook import METRIC_QUOTES, metrics_of, playbook_of
+
+    kinds = list(_KINDS)
+    selected = set(metrics_of(row))
+    for metric, kind in METRIC_QUOTES.items():
+        if metric in selected and kind not in kinds:
+            kinds.append(kind)
+    if playbook_of(row) != "bank" and "takes_deposits" not in kinds:
+        kinds.append("takes_deposits")
+    return kinds
+
+
+def _accepted(
+    observations: list[dict],
+    text: str,
+    source: str,
+    period_end: str,
+    kinds: list[str],
+) -> list[EvidenceQuote]:
     flat = " ".join(text.split()).casefold()
     found: list[EvidenceQuote] = []
     seen: set[str] = set()
     for item in observations:
         kind = item.get("kind")
         quote = item.get("quote")
-        if kind not in _KINDS or not isinstance(quote, str):
+        if kind not in kinds or not isinstance(quote, str):
             continue
         snippet = " ".join(quote.split())
         if len(snippet) < 12 or snippet.casefold() not in flat or snippet in seen:
@@ -224,14 +230,14 @@ def _attach_half_year(row: ClassificationRow, reader, examiner) -> None:
     if examiner is None:
         return
     try:
-        raw = examiner(_prompt(found.text))
+        raw = examiner(_prompt(found.text, _kinds_for(row)))
         draft = _Draft.model_validate(raw)
     except (ValidationError, TypeError, ValueError, QualityUnavailable):
         row.research.half_year_note = "The half-year report was read, and the quote check failed."
         return
     observations = [{"kind": item.kind, "quote": item.quote} for item in draft.observations]
     row.research.quotes.extend(
-        _accepted(observations, found.text, HALF_YEAR_SOURCE, found.period_end)
+        _accepted(observations, found.text, HALF_YEAR_SOURCE, found.period_end, _kinds_for(row))
     )
 
 
@@ -259,19 +265,20 @@ def _attach_presentation(row: ClassificationRow, reader, examiner) -> None:
     if examiner is None:
         return
     try:
-        raw = examiner(_prompt(found.text))
+        raw = examiner(_prompt(found.text, _kinds_for(row)))
         draft = _Draft.model_validate(raw)
     except (ValidationError, TypeError, ValueError, QualityUnavailable):
         row.research.presentation_note = "The investor presentation was read, and the quote check failed."
         return
     observations = [{"kind": item.kind, "quote": item.quote} for item in draft.observations]
     row.research.quotes.extend(
-        _accepted(observations, found.text, "investor presentation", found.period_end)
+        _accepted(observations, found.text, "investor presentation", found.period_end, _kinds_for(row))
     )
 
 
-def _prompt(text: str) -> str:
-    return "Annual report text follows. Quote only from this text.\n" + text
+def _prompt(text: str, kinds: list[str] | None = None) -> str:
+    allowed = ", ".join(kinds or _KINDS)
+    return f"Allowed kinds: {allowed}.\nAnnual report text follows. Quote only from this text.\n" + text
 
 
 def _live_examiner():
@@ -289,16 +296,22 @@ class QualityUnavailable(Exception):
     pass
 
 
-def anthropic_quality(prompt: str, api_key: str, client: httpx.Client | None = None) -> dict:
+def _filing_system() -> str:
+    from quantive.agents.load import PROMPTS, read_system_file
+
+    return read_system_file(PROMPTS / "filing.md")
+
+
+def anthropic_quality(prompt: str, api_key: str, client: httpx.Client | None = None, name: str = STORY_MODEL) -> _Draft:
     body = {
-        "model": STORY_MODEL,
+        "model": name,
         "max_tokens": 1200,
         "thinking": {"type": "between_tools"},
         "output_config": {
             "effort": "medium",
-            "format": {"type": "json_schema", "schema": _schema()},
+            "format": {"type": "json_schema", "schema": strict_schema(_Draft)},
         },
-        "system": SYSTEM,
+        "system": _filing_system(),
         "messages": [{"role": "user", "content": prompt}],
     }
     headers = {
@@ -314,29 +327,7 @@ def anthropic_quality(prompt: str, api_key: str, client: httpx.Client | None = N
             response = client.post(ANTHROPIC_URL, headers=headers, json=body)
     except httpx.HTTPError as exc:
         raise QualityUnavailable("The filing was read, and the quality read failed.") from exc
-    return _parse_message(response)
-
-
-def _schema() -> dict:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["observations"],
-        "properties": {
-            "observations": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "required": ["kind", "quote"],
-                    "properties": {
-                        "kind": {"type": "string", "enum": _KINDS},
-                        "quote": {"type": "string"},
-                    },
-                },
-            }
-        },
-    }
+    return _Draft.model_validate(_parse_message(response))
 
 
 def _parse_message(response: httpx.Response) -> dict:

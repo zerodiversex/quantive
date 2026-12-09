@@ -19,14 +19,14 @@ const TABS = [
 export function CompanyTabs({ company }: { company: CompanyRecord }) {
   return (
     <div className="company-tabs">
-      <nav aria-label="Company research" className="sticky top-0 z-10 -mx-3 mt-4 overflow-x-auto border-y border-rule bg-background px-3 sm:-mx-5 sm:px-5">
-        <div className="flex w-max gap-1 py-2">
+      <nav aria-label="Company research" className="shell-bleed sticky top-0 z-10 mt-4 overflow-x-auto border-y border-rule bg-background">
+        <div className="flex w-max gap-1">
           {TABS.map(([id, label]) => (
             <a
               key={id}
               id={id}
               href={`#${id}`}
-              className="company-tab px-2 py-1 text-[0.7rem] tracking-[0.12em] uppercase hover:text-signal"
+              className="company-tab inline-flex min-h-11 items-center px-2 text-[0.7rem] tracking-[0.12em] uppercase hover:text-signal"
             >
               {label}
             </a>

@@ -1,6 +1,7 @@
 """Allowed fund actions. The category is read and is not treated as a buy signal."""
 
 from quantive.models import ClassificationRow, RecordState
+from quantive.playbook import playbook_of
 
 _GROWTH = frozenset({"fast_grower", "stalwart"})
 _BLOCKS = frozenset({"going_concern", "audit_warning"})
@@ -12,12 +13,20 @@ def allowed_actions(row: ClassificationRow) -> list[str]:
         return ["pass"]
     if not row.category or row.category == "unclassified":
         return ["pass"]
-    if any(flag in {"financial", "reit", "holding"} for flag in row.flags):
-        return ["pass"]
     if _blocked_claim(row):
         return ["pass"]
     actions = ["pass", "watch"]
     if row.scores is None or row.scores.valuation.score is None:
+        return actions
+    if (row.active_style or "lynch") != "lynch":
+        if row.category == "setup":
+            return ["pass", "watch", "initiate"]
+        return actions
+    playbook = playbook_of(row)
+    formula = row.scores.valuation.formula
+    if playbook == "bank":
+        if formula.startswith("Bank:"):
+            return ["pass", "watch", "initiate"]
         return actions
     if row.category in _GROWTH and (row.pegy is None or row.pegy_band in {None, "poor"}):
         return actions

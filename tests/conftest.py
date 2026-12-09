@@ -8,6 +8,7 @@ def _no_live_model(monkeypatch):
     monkeypatch.setattr("quantive.specialists.read_api_key", lambda: None)
     monkeypatch.setattr("quantive.committee.read_api_key", lambda: None)
     monkeypatch.setattr("quantive.agents.drafts.read_api_key", lambda: None)
+    monkeypatch.setattr("quantive.industry_agent.read_api_key", lambda: None)
 
 
 @pytest.fixture(autouse=True)

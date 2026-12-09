@@ -148,4 +148,5 @@ def tool_catalog() -> list[ToolDescription]:
 def call_tool(name: str, payload: dict, ctx: ToolContext) -> BaseModel:
     tool = TOOLS[name]
     parsed = tool.input_model.model_validate(payload)
-    return tool.fn(ctx, parsed)
+    result = tool.fn(ctx, parsed)
+    return tool.output_model.model_validate(result)

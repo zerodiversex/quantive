@@ -24,6 +24,7 @@ export type Inputs = {
   total_debt?: number | null;
   share_change?: number | null;
   inventory?: number | null;
+  inventory_days?: number | null;
   debt_to_equity?: number | null;
   held_percent_insiders?: number | null;
   held_percent_institutions?: number | null;
@@ -103,6 +104,8 @@ export type ScreenLine = {
   category: string | null;
   valuation: number | null;
   financials: number | null;
+  pegy?: number | null;
+  pegy_band?: string | null;
 };
 
 export type Story = {
@@ -112,6 +115,7 @@ export type Story = {
   story: string | null;
   split: string | null;
   note: string | null;
+  draft?: string | null;
 };
 
 export type ThesisLine = {
@@ -182,6 +186,7 @@ export type BookLine = {
   weight: number;
   category: string | null;
   action: string | null;
+  note?: string | null;
 };
 
 export type BookRecord = {
@@ -223,6 +228,24 @@ export type CompanyRecord = {
   fund?: FundDecision | null;
   weight?: number | null;
   forensic?: { earnings_quality: string; flags: string[]; metric_keys: string[] } | null;
+  industry_decision?: {
+    playbook: string;
+    industry: string;
+    sub_industry: string;
+    end_market: string;
+    metrics?: string[];
+  } | null;
+  active_style?: string | null;
+  styles?: {
+    style: string;
+    label: string;
+    verdict: string | null;
+    verdict_label: string | null;
+    score: number | null;
+    formula: string;
+    evidence: string[];
+    gaps: string[];
+  }[];
 };
 
 export type Row = {

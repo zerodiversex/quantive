@@ -1,8 +1,9 @@
 import { CompanyRecord } from "../types";
 import { Metrics } from "../ui/metrics";
+import { StatusItems } from "../ui/status-list";
 import { INPUT_LABELS, inputValue } from "./facts";
 import { Gap, Prose, Section } from "./section";
-import { filingClass, runStatusClass, thesisClass } from "./tone";
+import { filingClass, thesisClass } from "./tone";
 
 export function Business({ company }: { company: CompanyRecord }) {
   const business = company.business;
@@ -154,18 +155,9 @@ export function History({ company }: { company: CompanyRecord }) {
             <span className="text-signal">Run {run.id}</span>
             {run.created_at ? <span className="text-muted">{` · ${run.created_at}`}</span> : null}
           </p>
-          <ol className="mt-2">
-            {run.todos.map((item, index) => (
-              <li key={item.id} className="flex flex-wrap items-baseline gap-3 border-b border-rule py-1.5 text-xs">
-                <span className="w-6 text-muted">{String(index + 1).padStart(2, "0")}</span>
-                <span className={`w-24 shrink-0 tracking-[0.12em] uppercase ${runStatusClass(item.status)}`}>
-                  {item.status.replace("_", " ")}
-                </span>
-                <span>{item.title}</span>
-                {item.detail ? <span className="text-muted">{item.detail}</span> : null}
-              </li>
-            ))}
-          </ol>
+          <div className="mt-2">
+            <StatusItems items={run.todos} />
+          </div>
         </div>
       ) : (
         <Gap>The run was not stored on this save.</Gap>

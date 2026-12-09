@@ -1,18 +1,18 @@
 """Data-quality gate. A blocked row is not classified and is not valued."""
 
 from quantive.models import ClassificationRow, RecordState
-from quantive.rules import MIN_ANNUAL_YEARS, statement_model
+from quantive.rules import MIN_ANNUAL_YEARS
 
 
 def block_reason(row: ClassificationRow) -> str | None:
-    """Return why the row cannot be classified. None means the gate passed."""
+    """Return why the row cannot be classified. None means the gate passed.
+
+    A bank, REIT, or holding company with four annual years passes. The
+    industry is a flag on the label, not a reason to skip the numbers.
+    """
     if row.error:
         return row.error
     inputs = row.inputs or {}
-    industry = inputs.get("industry") if isinstance(inputs.get("industry"), str) else None
-    model = statement_model(industry)
-    if model:
-        return f"No statement model for {model}."
     years = inputs.get("annual_years")
     if isinstance(years, bool) or not isinstance(years, int) or years < MIN_ANNUAL_YEARS:
         return "Fewer than four annual years."

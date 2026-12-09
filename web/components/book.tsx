@@ -27,13 +27,13 @@ export function Book({
   return (
     <section className="mt-6">
       <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
-        <h2 className="text-sm tracking-[0.14em] uppercase">
-          {rows.length} / {total}
+        <h2 className="text-sm tracking-[0.14em] text-brass">
+          # listings {rows.length}/{total}
         </h2>
         <label className="flex items-center gap-2 text-[0.7rem] tracking-[0.14em] text-brass uppercase">
           Category
           <select
-            className="border border-rule bg-panel px-2 py-1 text-xs tracking-normal text-paper normal-case focus:border-brass"
+            className="min-h-11 border border-rule bg-panel px-2 text-base tracking-normal text-paper normal-case focus:border-brass sm:text-xs"
             value={filter}
             onChange={(event) => onFilter(event.target.value)}
           >
@@ -46,7 +46,7 @@ export function Book({
           </select>
         </label>
       </div>
-      <div className="overflow-x-auto border border-rule">
+      <div className="min-w-0 overflow-x-auto border border-rule">
         <table className="w-full min-w-[56rem] border-collapse text-left text-xs">
           <thead className="tracking-[0.12em] text-muted uppercase">
             <tr className="border-b border-rule">
@@ -162,10 +162,12 @@ function Detail({ row }: { row: Row }) {
     <div className="grid gap-6">
       {story?.status === "written" ? (
         <div className="max-w-3xl font-sans">
-          <p className="font-mono text-[0.7rem] tracking-[0.14em] text-signal uppercase">Story · {story.model}</p>
+          <p className="font-mono text-[0.7rem] tracking-[0.14em] text-signal uppercase">
+            Story · {story.model}
+            {story.draft ? ` · ${story.draft}` : ""}
+          </p>
           <p className="mt-2 text-sm leading-6">{story.story}</p>
           {story.split ? <p className="mt-2 text-sm leading-6 text-muted">{story.split}</p> : null}
-          <p className="mt-2 font-mono text-[0.7rem] text-muted">Category from the rules.</p>
         </div>
       ) : story?.note ? (
         <p className="text-sm text-muted">{story.note}</p>

@@ -10,7 +10,7 @@ export default function Loading() {
         <div className="min-h-28 animate-pulse border border-rule bg-panel" />
         <div className="flex flex-wrap items-center gap-4">
           <div className="h-8 w-28 animate-pulse bg-rule" />
-          <p className="text-xs text-muted">Loading the classifier.</p>
+          <p className="text-xs text-muted"># loading</p>
         </div>
       </div>
     </PageFrame>

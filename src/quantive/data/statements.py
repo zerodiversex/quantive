@@ -36,6 +36,8 @@ class RawFinancials:
     lease_liabilities: float | None = None
     minority_interest: float | None = None
     project_finance_debt: float | None = None
+    tangible_equity: float | None = None
+    business_summary: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)

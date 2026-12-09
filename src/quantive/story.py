@@ -7,6 +7,7 @@ import os
 import re
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -15,6 +16,7 @@ from quantive.categories import CATEGORY_LABELS
 from quantive.models import ClassificationRow, Story
 
 STORY_MODEL = "claude-sonnet-5-5"
+KNOWN_MODELS = frozenset({STORY_MODEL})
 ANTHROPIC_VERSION = "2026-10-21"
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 GROWTH_WINDOW_YEARS = 3
@@ -25,23 +27,51 @@ _ASSIGN = re.compile(
     re.IGNORECASE,
 )
 
-SYSTEM = """You write Peter Lynch's two-minute story for one listing whose category is already decided.
-
-Rules:
-- The category, flags, PEG, and PEGY in the JSON are final. Explain them. Do not assign a different category, and do not say the category should be something else.
-- Use only figures that appear in the JSON. The single extra number you may use is 3, the length of the earnings-growth window.
-- If a figure is null, say it could not be computed. Do not estimate it, and do not fill it from memory.
-- Do not add products, countries, history, news, filings, or fiscal years that are not in the JSON. The name and industry are the only identity you may use.
-- When the category is Unclassified or confidence is low, say which figures are present and which rule they failed to satisfy. That is the whole read. Do not propose a label.
-- Write plain sentences. The story is about 120 words. The headline is one sentence.
-- split is empty when the category is settled. When the rules stopped short, split is one or two sentences on the gap, still using only the JSON.
-"""
-
 
 class StoryDraft(BaseModel):
     headline: str
     story: str
     split: str = ""
+
+
+T = TypeVar("T", bound=BaseModel)
+_SCHEMA_DROP = {"title", "description", "default", "examples", "$defs", "$schema"}
+
+
+def strict_schema(model: type[BaseModel]) -> dict:
+    """The Anthropic schema for one model. Every field is required and nothing extra is allowed."""
+    raw = model.model_json_schema()
+    schema = _strict_node(raw, raw.get("$defs", {}))
+    if not isinstance(schema, dict):
+        raise TypeError("A response schema must be an object.")
+    return schema
+
+
+def _strict_node(node: object, defs: dict) -> object:
+    if isinstance(node, list):
+        return [_strict_node(item, defs) for item in node]
+    if not isinstance(node, dict):
+        return node
+    if "$ref" in node:
+        name = str(node["$ref"]).rsplit("/", 1)[-1]
+        return _strict_node(defs[name], defs)
+    cleaned: dict = {}
+    for key, value in node.items():
+        if key in _SCHEMA_DROP:
+            continue
+        if key == "properties" and isinstance(value, dict):
+            cleaned[key] = {name: _strict_node(item, defs) for name, item in value.items()}
+        elif key in {"anyOf", "allOf", "oneOf"} and isinstance(value, list):
+            cleaned[key] = [_strict_node(item, defs) for item in value]
+        elif key in {"items", "additionalProperties"}:
+            cleaned[key] = _strict_node(value, defs)
+        else:
+            cleaned[key] = value
+    if cleaned.get("type") == "object" or "properties" in cleaned:
+        cleaned["type"] = "object"
+        cleaned["additionalProperties"] = False
+        cleaned["required"] = list(cleaned.get("properties") or {})
+    return cleaned
 
 
 def write_story(
@@ -52,51 +82,55 @@ def write_story(
     if row.error or not row.category:
         return Story(status="skipped", note="No classification to explain.")
     caller = complete or _live_complete()
+    name = _story_model(row)
     if caller is None:
         return Story(
             status="skipped",
-            model=STORY_MODEL,
+            model=name,
             note="ANTHROPIC_API_KEY is not set.",
+            draft="fallback",
         )
 
     prompt = _prompt(row)
     note = "The story was empty."
-    for _attempt in range(2):
+    for attempt in range(2):
         try:
             raw = caller(prompt)
             draft = StoryDraft.model_validate(raw)
         except (StoryUnavailable, ValidationError, TypeError, ValueError) as exc:
-            return Story(status="unavailable", model=STORY_MODEL, note=str(exc))
+            return Story(status="unavailable", model=name, note=str(exc), draft="fallback")
         prose = " ".join(part for part in (draft.headline, draft.story, draft.split) if part)
         problems = _problems(prose, row)
         if draft.headline.strip() and draft.story.strip() and not problems:
             return Story(
                 status="written",
-                model=STORY_MODEL,
+                model=name,
                 headline=draft.headline.strip(),
                 story=draft.story.strip(),
                 split=draft.split.strip() or None,
+                draft="model" if attempt == 0 else "rewritten",
             )
         note = " ".join(problems) if problems else _card(row).rewrite
         prompt = _prompt(row) + "\n\nRewrite. " + note
-    return Story(status="rejected", model=STORY_MODEL, note=note)
+    return Story(status="rejected", model=name, note=note, draft="fallback")
 
 
 def anthropic_json(
     system: str,
-    schema: dict,
+    model: type[T],
     prompt: str,
     api_key: str,
     client: httpx.Client | None = None,
-) -> dict:
-    """One structured call. The schema is the only shape that comes back."""
+    name: str = STORY_MODEL,
+) -> T:
+    """One structured call. The model is the schema and the parser."""
     body = {
-        "model": STORY_MODEL,
+        "model": name,
         "max_tokens": 1200,
         "thinking": {"type": "between_tools"},
         "output_config": {
             "effort": "medium",
-            "format": {"type": "json_schema", "schema": schema},
+            "format": {"type": "json_schema", "schema": strict_schema(model)},
         },
         "system": system,
         "messages": [{"role": "user", "content": prompt}],
@@ -111,11 +145,19 @@ def anthropic_json(
             response = owned.post(ANTHROPIC_URL, headers=headers, json=body)
     else:
         response = client.post(ANTHROPIC_URL, headers=headers, json=body)
-    return _parse_message(response)
+    return model.model_validate(_parse_message(response))
 
 
-def anthropic_complete(prompt: str, api_key: str, client: httpx.Client | None = None) -> dict:
-    return anthropic_json(_card(ClassificationRow(ticker="card")).system, _schema(), prompt, api_key, client)
+def anthropic_complete(prompt: str, api_key: str, client: httpx.Client | None = None) -> StoryDraft:
+    row = ClassificationRow(ticker="card")
+    return anthropic_json(
+        _card(row).system,
+        StoryDraft,
+        prompt,
+        api_key,
+        client,
+        name=_story_model(row),
+    )
 
 
 class StoryUnavailable(Exception):
@@ -151,18 +193,21 @@ def read_api_key() -> str | None:
     return None
 
 
+def _story_model(row: ClassificationRow) -> str:
+    from quantive.agents import resolve
+
+    spec = resolve("story", row)
+    return spec.model or STORY_MODEL
+
+
 def _card(row: ClassificationRow):
     from quantive.agents import resolve
-    from quantive.agents.spec import Prompts
+    from quantive.agents.load import PROMPTS, read_prompt_file
 
     spec = resolve("story", row)
     if spec.prompts is not None:
         return spec.prompts
-    return Prompts(
-        system=SYSTEM,
-        base="Write the story from this classification. The category field is the decision and stays as written.",
-        rewrite="The story was empty.",
-    )
+    return read_prompt_file(PROMPTS / "story_v1.md")
 
 
 def _prompt(row: ClassificationRow) -> str:
@@ -173,6 +218,9 @@ def _prompt(row: ClassificationRow) -> str:
         "category_label": row.category_label,
         "confidence": row.confidence,
         "flags": row.flags,
+        "playbook": row.industry_decision.playbook if row.industry_decision else None,
+        "industry": row.industry_decision.industry if row.industry_decision else None,
+        "sub_industry": row.industry_decision.sub_industry if row.industry_decision else None,
         "peg": row.peg,
         "pegy": row.pegy,
         "pegy_band": row.pegy_band,
@@ -180,16 +228,6 @@ def _prompt(row: ClassificationRow) -> str:
         "inputs": row.inputs,
     }
     return _card(row).base + "\n" + json.dumps(payload, default=str)
-
-
-def _schema() -> dict:
-    text = {"type": "string"}
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["headline", "story", "split"],
-        "properties": {"headline": text, "story": text, "split": text},
-    }
 
 
 def _parse_message(response: httpx.Response) -> dict:

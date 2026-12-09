@@ -1,0 +1,8 @@
+id: review_v1
+slot: review
+kind: draft
+steps:
+  - read_the_checks
+  - challenge_the_thesis
+tools: []
+prompt: review_v1.md

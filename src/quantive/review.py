@@ -35,6 +35,8 @@ def review_row(row: ClassificationRow, bear=None) -> None:
         return
 
     checks = _checks(row)
+    if checks and row.confidence in _ORDER:
+        row.confidence = _lower(row.confidence)
     before = row.research_confidence
     after = _lower(before) if checks and before in _ORDER else before
     if after != before:
@@ -52,13 +54,16 @@ def review_row(row: ClassificationRow, bear=None) -> None:
 
 
 def _checks(row: ClassificationRow) -> list[str]:
+    from quantive.playbook import playbook_of
+
     inputs = row.inputs or {}
     found: list[str] = []
-    cash = _cash_note(inputs)
-    if cash:
-        found.append(cash)
-    if _rising(inputs.get("debt_history")):
-        found.append("Total debt is higher than the prior annual figure.")
+    if playbook_of(row) != "bank":
+        cash = _cash_note(inputs)
+        if cash:
+            found.append(cash)
+        if _rising(inputs.get("debt_history")):
+            found.append("Total debt is higher than the prior annual figure.")
     if _dividend_uncovered(inputs, row.flags):
         found.append("The dividend is not covered by earnings.")
     story = _story_check(row)
@@ -221,14 +226,17 @@ def _live_bear():
         return None
 
     def write(checks: str) -> str:
-        return anthropic_bear(checks, api_key=key)
+        from quantive.agents import resolve
+
+        spec = resolve("review", ClassificationRow(ticker="card"))
+        return anthropic_bear(checks, api_key=key, name=spec.model or STORY_MODEL)
 
     return write
 
 
-def anthropic_bear(checks: str, api_key: str, client: httpx.Client | None = None) -> str:
+def anthropic_bear(checks: str, api_key: str, client: httpx.Client | None = None, name: str = STORY_MODEL) -> str:
     body = {
-        "model": STORY_MODEL,
+        "model": name,
         "max_tokens": 400,
         "thinking": {"type": "between_tools"},
         "output_config": {

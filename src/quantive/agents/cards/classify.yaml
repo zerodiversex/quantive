@@ -1,0 +1,16 @@
+id: lynch_v1
+slot: classify
+kind: engine
+runner: lynch_classify
+steps:
+  - history_length
+  - note_statement_model
+  - note_selected_metrics
+  - turnaround
+  - cyclical
+  - asset_play
+  - fast_grower
+  - stalwart
+  - slow_grower
+  - write_the_label
+tools: []

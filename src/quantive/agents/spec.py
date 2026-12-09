@@ -6,7 +6,7 @@ from dataclasses import dataclass
 REGISTRY_VERSION = "1.0"
 
 ENGINE_SLOTS = frozenset({"classify", "valuation"})
-DRAFT_SLOTS = frozenset({"business", "forensic", "growth", "story", "review", "committee"})
+DRAFT_SLOTS = frozenset({"business", "forensic", "growth", "story", "review", "committee", "industry"})
 SLOTS = ENGINE_SLOTS | DRAFT_SLOTS
 
 CALLSITE_TO_SLOT = {
@@ -18,6 +18,7 @@ CALLSITE_TO_SLOT = {
     "story": "story",
     "review": "review",
     "decide": "committee",
+    "industry": "industry",
 }
 
 # Draft agents may read. These names write a category, a ratio, a fair value, PEGY, an action, or a weight.
@@ -67,6 +68,37 @@ class Prompts:
     rewrite: str
 
 
+# The order a profile is shown. It follows the walk. It does not add a step.
+PROFILE_SLOTS = (
+    "industry",
+    "business",
+    "forensic",
+    "growth",
+    "classify",
+    "valuation",
+    "story",
+    "review",
+    "committee",
+)
+
+
+@dataclass(frozen=True)
+class StyleSpec:
+    """One philosophy. It names the engines, and any draft a fund replaces. It does not add a manager step."""
+
+    id: str
+    label: str
+    classify: str
+    valuation: str
+    drafts: tuple[tuple[str, str], ...] = ()
+
+    def draft_id(self, slot: str) -> str | None:
+        for name, agent_id in self.drafts:
+            if name == slot:
+                return agent_id
+        return None
+
+
 @dataclass(frozen=True)
 class AgentSpec:
     id: str
@@ -77,3 +109,5 @@ class AgentSpec:
     tools: tuple[str, ...]
     runner: Callable
     prompts: Prompts | None = None
+    model: str | None = None
+    prompt_name: str | None = None

@@ -69,6 +69,9 @@ class RunContext:
     committee: object = None
     reviewer: object = None
     registry: object = None
+    industry: object = None
+    depth: str = "dossier"
+    style: str = "lynch"
     loaded: list = field(default_factory=list)
     rows: list[ClassificationRow] = field(default_factory=list)
     saved: bool = False
@@ -96,7 +99,53 @@ def run_classification(
     specialist=None,
     committee=None,
     reviewer=None,
+    industry=None,
+    depth: str = "dossier",
+    style: str = "lynch",
 ) -> RunRecord:
+    run, ctx = open_classification(
+        tickers,
+        provider,
+        fx,
+        output_dir,
+        as_of=as_of,
+        max_workers=max_workers,
+        narrator=narrator,
+        reader=reader,
+        examiner=examiner,
+        news=news,
+        specialist=specialist,
+        committee=committee,
+        reviewer=reviewer,
+        industry=industry,
+        depth=depth,
+        style=style,
+    )
+    return finish_classification(run, ctx)
+
+
+def open_classification(
+    tickers: list[str],
+    provider,
+    fx,
+    output_dir: Path,
+    as_of: date | None = None,
+    max_workers: int = 4,
+    narrator=None,
+    reader=None,
+    examiner=None,
+    news=None,
+    specialist=None,
+    committee=None,
+    reviewer=None,
+    industry=None,
+    depth: str = "dossier",
+    style: str = "lynch",
+) -> tuple[Run, RunContext]:
+    """Create the run and write it before the first step, so a poll can see it."""
+    if style not in DEFAULT.styles:
+        known = ", ".join(DEFAULT.styles)
+        raise ValueError(f"Unknown style: {style}. Known styles: {known}.")
     ordered = parse_tickers(tickers)
     run = Run(output_dir, ordered)
     ctx = RunContext(
@@ -114,8 +163,16 @@ def run_classification(
         specialist=specialist,
         committee=committee,
         reviewer=reviewer,
+        industry=industry,
+        depth=depth if depth in {"screen", "dossier"} else "dossier",
+        style=style,
     )
     ctx.registry = DEFAULT.freeze()
+    run.save()
+    return run, ctx
+
+
+def finish_classification(run: Run, ctx: RunContext) -> RunRecord:
     manage(run, _workers(ctx, run))
     if ctx.saved:
         snapshot = _last_run(run)
@@ -127,27 +184,34 @@ def run_classification(
 
 def _workers(ctx: RunContext, run: Run) -> dict:
     def resolve() -> str:
+        run.note("Checking the ticker list")
         require_current(ctx.as_of)
         if not ctx.tickers:
             raise StopRun("No tickers.")
         return f"{len(ctx.tickers)} tickers"
 
     def load() -> str:
+        listed = ", ".join(ctx.tickers) or "none"
+        run.note(f"{listed} · Statements · loading the current report")
         ctx.loaded = _load_all(ctx)
-        ctx.rows = [_row_from_loaded(ticker, item) for ticker, item in zip(ctx.tickers, ctx.loaded)]
+        ctx.rows = [_row_from_loaded(ticker, item, ctx.style) for ticker, item in zip(ctx.tickers, ctx.loaded)]
         failures = sum(1 for item in ctx.loaded if item[0] == "error")
         return f"{len(ctx.loaded) - failures} statements, {failures} failed"
 
     def normalize() -> str:
         ready = 0
-        for row in ctx.rows:
+        for row, item in zip(ctx.rows, ctx.loaded):
             if row.state == RecordState.blocked:
                 continue
+            if item and item[0] == "ok":
+                run.note(f"{row.ticker} · Industry · naming the industry")
+                _assign_industry(ctx, row, item[1])
             row.state = RecordState.normalized
             ready += 1
         return f"{ready} normalized"
 
     def gate() -> str:
+        run.note("Checking data quality")
         blocked = 0
         for row in ctx.rows:
             apply_gate(row)
@@ -156,45 +220,90 @@ def _workers(ctx: RunContext, run: Run) -> dict:
         return f"{blocked} blocked"
 
     def research() -> str:
+        if ctx.depth == "screen":
+            return "Skipped. Screen run."
         reader = ctx.reader or EsefReader(ctx.output_dir / "cache")
-        _attach_research(ctx.rows, reader, ctx.examiner, ctx.log, ctx.specialist, ctx.registry)
+        _attach_research(ctx.rows, reader, ctx.examiner, ctx.log, ctx.specialist, ctx.registry, run.note)
+        run.note("Saving the filing notes")
         _save_dossier(ctx)
         return _research_detail(ctx.rows)
 
     def classify_rows() -> str:
+        label = _style_label(ctx)
         labeled = 0
         for row, item in zip(ctx.rows, ctx.loaded):
-            if _classify_item(row, item, ctx.registry):
+            row.active_style = ctx.style
+            run.note(f"{row.ticker} · {label} · reading the category")
+            if _isolate(row, lambda row=row, item=item: _classify_item(row, item, ctx.registry)):
                 labeled += 1
         return f"{labeled} labels"
 
     def score() -> str:
-        _attach_scores(ctx.rows, ctx.log, ctx.registry)
+        label = _style_label(ctx)
+        _attach_scores(
+            ctx.rows,
+            ctx.log,
+            ctx.registry,
+            lambda row: run.note(f"{row.ticker} · {label} · writing the score"),
+        )
         return _score_detail(ctx.rows)
 
     def story() -> str:
-        told = _attach_stories(ctx.rows, ctx.narrator or write_story, ctx.log, ctx.max_workers, ctx.registry)
+        if ctx.depth == "screen":
+            run.add_rows(ctx.rows)
+            return "Skipped. Screen run."
+        told = _attach_stories(
+            ctx.rows,
+            ctx.narrator or write_story,
+            ctx.log,
+            ctx.max_workers,
+            ctx.registry,
+            lambda ticker: run.note(f"{ticker} · Story · writing the two-minute story"),
+        )
         ctx.rows = told
         run.add_rows(told)
         return _story_detail(told)
 
     def review() -> str:
-        _review_all(ctx.rows)
-        _red_team_all(ctx.rows, ctx.reviewer, ctx.registry)
-        _retry_material(ctx)
+        if ctx.depth == "screen":
+            return "Skipped. Screen run."
+        _review_all(ctx.rows, lambda row: run.note(f"{row.ticker} · Review · checking the scores"))
+        _red_team_all(
+            ctx.rows,
+            ctx.reviewer,
+            ctx.registry,
+            lambda row: run.note(f"{row.ticker} · Review · challenging the thesis"),
+        )
+        _retry_material(ctx, run)
         again = [row for row in ctx.rows if row.retries]
-        _review_all(again)
-        _red_team_all(again, ctx.reviewer, ctx.registry)
+        _review_all(again, lambda row: run.note(f"{row.ticker} · Review · checking the scores"))
+        _red_team_all(
+            again,
+            ctx.reviewer,
+            ctx.registry,
+            lambda row: run.note(f"{row.ticker} · Review · challenging the thesis"),
+        )
         flagged = sum(1 for row in ctx.rows if row.review is not None and row.review.status == "flagged")
         for row in ctx.rows:
-            if row.state != RecordState.blocked and row.review is not None:
+            if row.state != RecordState.blocked and row.review is not None and not row.error:
                 row.state = RecordState.challenged
         return f"{flagged} flagged"
 
     def report() -> str:
+        if ctx.depth == "screen":
+            return "Skipped. Screen run."
         written = 0
         for row in ctx.rows:
-            row.report = write_report(row)
+            if row.error:
+                continue
+            run.note(f"{row.ticker} · Report · writing the research report")
+            try:
+                row.report = write_report(row)
+            except AsOfNotSupported:
+                raise
+            except Exception as exc:
+                row.error = str(exc)
+                continue
             if row.state == RecordState.challenged and publishable(row):
                 row.state = RecordState.published
             if row.report.sections:
@@ -203,6 +312,7 @@ def _workers(ctx: RunContext, run: Run) -> dict:
         return f"{written} reports"
 
     def save() -> str:
+        run.note("Saving the label table")
         write_table([row.model_dump() for row in ctx.rows], ctx.output_dir)
         snapshot = _last_run(run)
         for row in ctx.rows:
@@ -211,24 +321,40 @@ def _workers(ctx: RunContext, run: Run) -> dict:
         return str(ctx.output_dir / "classifications.csv")
 
     def screen() -> str:
+        run.note("Ranking the screen")
         lines = rank_rows(ctx.rows)
         write_screen(ctx.output_dir, lines)
         run.record.screen = lines
+        run.add_rows(ctx.rows)
         return f"{len(lines)} ranked"
 
     def decide() -> str:
+        if ctx.depth == "screen":
+            return "Skipped. Screen run."
         initiated = 0
         for row in ctx.rows:
-            commit_decision(row, complete=ctx.committee, registry=ctx.registry)
+            if row.error:
+                continue
+            run.note(f"{row.ticker} · Committee · choosing the action")
+            try:
+                commit_decision(row, complete=ctx.committee, registry=ctx.registry)
+            except AsOfNotSupported:
+                raise
+            except Exception as exc:
+                row.error = str(exc)
+                continue
             if row.state == RecordState.published and publishable(row):
                 row.state = RecordState.decided
-            if row.fund.action == "initiate":
+            if row.fund is not None and row.fund.action == "initiate":
                 initiated += 1
             write_record(ctx.output_dir, row, last_run=_last_run(run))
         run.add_rows(ctx.rows)
         return f"{initiated} initiate"
 
     def book() -> str:
+        if ctx.depth == "screen":
+            return "Skipped. Screen run."
+        run.note("Allocating the book")
         record = build_book(ctx.rows)
         write_book(ctx.output_dir, record)
         run.record.book = record
@@ -238,6 +364,7 @@ def _workers(ctx: RunContext, run: Run) -> dict:
         return f"{record.status} cash {record.cash:.2f}"
 
     def backtest() -> str:
+        run.note("Checking point-in-time data")
         return run_backtest(ctx.provider, ctx.fx, ctx.rows, ctx.output_dir)
 
     return {
@@ -272,11 +399,12 @@ def _load_all(ctx: RunContext) -> list:
     return loaded
 
 
-def _row_from_loaded(ticker: str, item) -> ClassificationRow:
+def _row_from_loaded(ticker: str, item, style: str = "lynch") -> ClassificationRow:
     if item[0] == "error":
         row = ClassificationRow.model_validate(_error_row(ticker, item[1]))
         row.state = RecordState.blocked
         row.block_reason = item[1]
+        row.active_style = style
         return row
     raw = item[1]
     snapshot = build_features(raw, item[2])
@@ -287,18 +415,32 @@ def _row_from_loaded(ticker: str, item) -> ClassificationRow:
         state=RecordState.ingested,
         sector=snapshot.sector,
         country=listing_country(raw.ticker),
+        active_style=style,
     )
     row.issuer = listing_identity(raw.ticker, raw.currency, raw.isin)
     return row
 
 
+def _assign_industry(ctx: RunContext, row: ClassificationRow, raw) -> None:
+    from quantive.agents import resolve
+    from quantive.industry_agent import assign_industry
+    from quantive.playbook import prior_decision
+
+    spec = resolve("industry", row, ctx.registry)
+    stored = prior_decision(ctx.output_dir, row.ticker)
+    assign_industry(row, raw, stored=stored, complete=ctx.industry, spec=spec)
+
+
 def _classify_item(row: ClassificationRow, item, registry=None) -> bool:
     if row.state == RecordState.blocked or row.error or not item or item[0] != "ok":
         return False
-    spec = open_engine("classify", row, registry)
+    spec = _spec_for(row, registry, "classify")
     if spec is None:
         return False
-    labeled = spec.runner(build_features(item[1], item[2])).as_dict()
+    from quantive.playbook import note_filing, stamp_snapshot
+
+    snapshot = stamp_snapshot(build_features(item[1], item[2]), row.industry_decision)
+    labeled = spec.runner(snapshot, steps=spec.steps).as_dict()
     row.category = labeled["category"]
     row.category_label = labeled["category_label"]
     row.flags = list(labeled["flags"])
@@ -308,32 +450,64 @@ def _classify_item(row: ClassificationRow, item, registry=None) -> bool:
     row.pegy_band = labeled["pegy_band"]
     row.trace = list(labeled["trace"])
     row.inputs = labeled["inputs"]
-    row.classification_note = other_categories(row.category)
+    if (row.active_style or "lynch") == "lynch":
+        row.classification_note = other_categories(row.category)
+    else:
+        row.classification_note = " ".join(row.trace)
     row.state = RecordState.classified
+    note_filing(row)
     record(row, spec, "lynch" if spec.id == "lynch_v1" else spec.id)
     return True
 
 
-def _review_all(rows: list[ClassificationRow]) -> None:
+def _isolate(row: ClassificationRow, fn):
+    """One ticker's failure stays on that row. A past as_of still stops the task."""
+    try:
+        return fn()
+    except AsOfNotSupported:
+        raise
+    except Exception as exc:
+        row.error = str(exc)
+        return None
+
+
+def _review_all(rows: list[ClassificationRow], note=None) -> None:
     for row in rows:
-        review_row(row)
+        if row.error:
+            continue
+        if note is not None:
+            note(row)
+        _isolate(row, lambda row=row: review_row(row))
 
 
-def _red_team_all(rows: list[ClassificationRow], reviewer, registry=None) -> None:
+def _red_team_all(rows: list[ClassificationRow], reviewer, registry=None, note=None) -> None:
     for row in rows:
-        apply_red_team(row, complete=reviewer, registry=registry)
+        if row.error:
+            continue
+        if note is not None:
+            note(row)
+        _isolate(row, lambda row=row: apply_red_team(row, complete=reviewer, registry=registry))
 
 
-def _retry_material(ctx: RunContext) -> None:
+def _retry_material(ctx: RunContext, run: Run | None = None) -> None:
     """One return to the specialist sections. A second challenge does not retry."""
     reader = ctx.reader or EsefReader(ctx.output_dir / "cache")
+    label = _style_label(ctx)
     for row, item in zip(ctx.rows, ctx.loaded):
         if not row.material or row.retries or row.state == RecordState.blocked:
             continue
         row.retries = 1
+        if run is not None:
+            run.note(f"{row.ticker} · Filing examiner · reading the annual report")
         attach_filing(row, reader, ctx.examiner)
+        if run is not None:
+            run.note(f"{row.ticker} · Business, forensic, growth · reading the company")
         _finish_research(row, ctx.specialist, ctx.registry)
+        if run is not None:
+            run.note(f"{row.ticker} · {label} · reading the category")
         if _classify_item(row, item, ctx.registry):
+            if run is not None:
+                run.note(f"{row.ticker} · {label} · writing the score")
             _score_one(row, ctx.log, ctx.registry)
 
 
@@ -357,6 +531,9 @@ def write_table(rows: list[dict], output_dir: Path) -> None:
         item["forensic"] = json.dumps(item.get("forensic"), default=str)
         item["fund"] = json.dumps(item.get("fund"), default=str)
         item["filing_quality"] = json.dumps(item.get("filing_quality"), default=str)
+        item["industry_decision"] = json.dumps(item.get("industry_decision"), default=str)
+        item["styles"] = json.dumps(item.get("styles") or [], default=str)
+        item["agent_ids"] = json.dumps(item.get("agent_ids") or [], default=str)
         serializable.append(item)
     frame = pd.DataFrame(serializable)
     csv_path = output_dir / "classifications.csv"
@@ -367,15 +544,17 @@ def write_table(rows: list[dict], output_dir: Path) -> None:
     copy_saved("classifications", "current", csv_path, rows, output_dir)
 
 
-def _attach_scores(rows: list[ClassificationRow], log, registry=None) -> None:
+def _attach_scores(rows: list[ClassificationRow], log, registry=None, note=None) -> None:
     for row in rows:
-        _score_one(row, log, registry)
+        if note is not None:
+            note(row)
+        _isolate(row, lambda row=row: _score_one(row, log, registry))
 
 
 def _score_one(row: ClassificationRow, log, registry=None) -> None:
     if row.state != RecordState.classified or row.error or not row.category:
         return
-    spec = open_engine("score", row, registry)
+    spec = _spec_for(row, registry, "score")
     if spec is None:
         return
     row.scores = spec.runner(row)
@@ -383,6 +562,7 @@ def _score_one(row: ClassificationRow, log, registry=None) -> None:
         row.scores.quality = row.filing_quality
     row.state = RecordState.valued
     record(row, spec, "lynch" if spec.id == "lynch_v1" else spec.id)
+    _fill_styles(row, registry)
     if log is not None and row.scores is not None:
         log.info(
             "ticker=%s financials=%s valuation=%s",
@@ -392,17 +572,58 @@ def _score_one(row: ClassificationRow, log, registry=None) -> None:
         )
 
 
+def _spec_for(row: ClassificationRow, registry, kind: str):
+    """Lynch still routes by statement shape. Every other style uses its own engines."""
+    style = row.active_style or "lynch"
+    callsite = "classify" if kind == "classify" else "score"
+    if style == "lynch":
+        return open_engine(callsite, row, registry)
+    if row.state == RecordState.blocked or row.block_reason or row.error:
+        return None
+    reg = DEFAULT if registry is None else registry
+    chosen = reg.styles.get(style)
+    if chosen is None:
+        return None
+    agent_id = chosen.classify if kind == "classify" else chosen.valuation
+    slot = "classify" if kind == "classify" else "valuation"
+    return reg.agents[slot][agent_id]
+
+
+def _fill_styles(row: ClassificationRow, registry) -> None:
+    """Store the strategy that ran. The other registered strategies stay unused."""
+    from quantive.stylekit import read_from_primary
+
+    reg = DEFAULT if registry is None else registry
+    active = row.active_style or "lynch"
+    style = reg.styles.get(active)
+    if style is None:
+        row.styles = []
+        return
+    spec = reg.agents["classify"][style.classify]
+    row.styles = [read_from_primary(row, style.id, style.label, list(spec.steps))]
+
+
 def _score_detail(rows: list[ClassificationRow]) -> str:
     scored = sum(1 for row in rows if row.scores is not None)
     return f"{scored} scored"
 
 
-def _attach_research(rows: list[ClassificationRow], reader, examiner, log, specialist=None, registry=None) -> None:
+def _attach_research(rows: list[ClassificationRow], reader, examiner, log, specialist=None, registry=None, note=None) -> None:
     for row in rows:
         if row.error or row.state == RecordState.blocked:
             continue
-        attach_filing(row, reader, examiner)
-        _finish_research(row, specialist, registry)
+        try:
+            if note is not None:
+                note(f"{row.ticker} · Filing examiner · reading the annual report")
+            attach_filing(row, reader, examiner)
+            if note is not None:
+                note(f"{row.ticker} · Business, forensic, growth · reading the company")
+            _finish_research(row, specialist, registry)
+        except AsOfNotSupported:
+            raise
+        except Exception as exc:
+            row.error = str(exc)
+            continue
         if log is not None and row.research is not None:
             quality = row.filing_quality.score if row.filing_quality is not None else None
             log.info(
@@ -455,22 +676,40 @@ def _score_value(value: float | None) -> str:
     return "-" if value is None else f"{value:.1f}"
 
 
-def _attach_stories(rows: list[ClassificationRow], narrator, log, max_workers: int, registry=None) -> list[ClassificationRow]:
+def _style_label(ctx: RunContext) -> str:
+    style = DEFAULT.styles.get(ctx.style)
+    return style.label if style is not None else ctx.style
+
+
+def _attach_stories(
+    rows: list[ClassificationRow],
+    narrator,
+    log,
+    max_workers: int,
+    registry=None,
+    note=None,
+) -> list[ClassificationRow]:
     if not rows:
         return []
     told: list[ClassificationRow | None] = [None] * len(rows)
     workers = max(1, min(max_workers, len(rows)))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {
-            pool.submit(_with_story, row, narrator, log, registry): index for index, row in enumerate(rows)
+            pool.submit(_with_story, row, narrator, log, registry, note): index for index, row in enumerate(rows)
         }
         for future in as_completed(futures):
             told[futures[future]] = future.result()
     return [row for row in told if row is not None]
 
 
-def _with_story(row: ClassificationRow, narrator, log, registry=None) -> ClassificationRow:
-    return commit_story(row, narrator, log, registry)
+def _with_story(row: ClassificationRow, narrator, log, registry=None, note=None) -> ClassificationRow:
+    if note is not None and not row.error:
+        note(row.ticker)
+    try:
+        return commit_story(row, narrator, log, registry)
+    except Exception as exc:
+        row.error = str(exc)
+        return row
 
 
 def _story_detail(rows: list[ClassificationRow]) -> str:
@@ -509,7 +748,7 @@ def _fetch(provider, fx, ticker: str, as_of: date | None, log):
 
 def _label(raw, rate, log) -> dict:
     spec = open_engine("classify", ClassificationRow(ticker=raw.ticker))
-    row = spec.runner(build_features(raw, rate)).as_dict()
+    row = spec.runner(build_features(raw, rate), steps=spec.steps).as_dict()
     if log is not None:
         log.info("ticker=%s category=%s pegy=%s", row.get("ticker"), row.get("category"), row.get("pegy"))
     return row

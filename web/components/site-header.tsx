@@ -1,27 +1,35 @@
 import Link from "next/link";
 
-export function SiteHeader({ runId, page = "classify" }: { runId?: string | null; page?: "classify" | "flow" }) {
+export function SiteHeader({
+  runId,
+  page = "classify",
+}: {
+  runId?: string | null;
+  page?: "classify" | "flow" | "strategies";
+}) {
+  const cwd = page === "classify" ? "~" : `~/${page}`;
   return (
-    <>
-      <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 border-b border-rule pb-3">
-        <div className="flex items-baseline gap-3">
-          <h1 className="text-sm tracking-[0.22em]">QUANTIVE</h1>
-          <nav className="flex gap-3 text-[0.7rem] tracking-[0.16em] uppercase">
-            <Link href="/" className={page === "classify" ? "text-signal" : "text-muted hover:text-signal"}>
-              Classify
-            </Link>
-            <Link href="/flow" className={page === "flow" ? "text-signal" : "text-muted hover:text-signal"}>
-              Flow
-            </Link>
-          </nav>
-        </div>
-        <p className="text-[0.7rem] tracking-[0.14em] text-brass uppercase">
-          Developed Europe{runId ? ` · run ${runId}` : ""}
-        </p>
-      </header>
-      <p className="mt-2 text-[0.7rem] tracking-[0.12em] text-muted uppercase">
-        Rules engine · statement score · quoted evidence · review
+    <header className="border-b border-rule pb-3">
+      <p className="min-w-0 break-all text-sm">
+        <span className="text-brass">quantive</span>
+        <span className="text-muted">@fund</span>
+        <span className="text-signal">:{cwd}</span>
+        <span className="text-paper">$</span>
+        {runId ? <span className="text-muted">{`  # run ${runId}`}</span> : null}
       </p>
-    </>
+      <nav className="mt-2 flex flex-wrap gap-x-4 text-xs">
+        <PromptLink href="/" active={page === "classify"} label="classify" />
+        <PromptLink href="/strategies" active={page === "strategies"} label="strategies" />
+        <PromptLink href="/flow" active={page === "flow"} label="flow" />
+      </nav>
+    </header>
+  );
+}
+
+function PromptLink({ href, active, label }: { href: string; active: boolean; label: string }) {
+  return (
+    <Link href={href} className={`inline-flex min-h-11 items-center ${active ? "text-signal" : "text-muted hover:text-signal"}`}>
+      {active ? `./${label}` : label}
+    </Link>
   );
 }

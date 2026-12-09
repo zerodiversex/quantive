@@ -38,13 +38,6 @@ export function flowClass(value: number | null | undefined) {
   return "text-paper";
 }
 
-export function runStatusClass(status: string) {
-  if (status === "completed") return "text-good";
-  if (status === "failed") return "text-bad";
-  if (status === "in_progress") return "text-brass";
-  return "text-muted";
-}
-
 export function filingClass(status: string | undefined) {
   if (status === "read") return "text-good";
   if (status === "missing" || status === "failed") return "text-bad";

@@ -15,10 +15,12 @@ def _part(part: dict | None) -> str:
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Classify listings into Lynch categories.")
+    parser = argparse.ArgumentParser(description="Classify listings. The default style is Lynch.")
     parser.add_argument("tickers", nargs="*", help="Local tickers, for example SAP.DE BMW.DE")
     parser.add_argument("--sample", action="store_true", help="Use the built-in European sample")
     parser.add_argument("--out", default="data", help="Directory for the label table")
+    parser.add_argument("--screen", action="store_true", help="Classify and score only. Skip model drafts.")
+    parser.add_argument("--style", default="lynch", help="Active style: lynch, canslim, or minervini")
     args = parser.parse_args(argv)
     tickers = list(SAMPLE_TICKERS) if args.sample else list(args.tickers)
     if not tickers:
@@ -26,7 +28,14 @@ def main(argv: list[str] | None = None) -> None:
     output_dir = Path(args.out)
     provider = YahooProvider(cache=JsonCache(output_dir / "cache"))
     fx = FxRates(output_dir / "cache" / "fx")
-    run = run_classification(tickers, provider, fx, output_dir)
+    run = run_classification(
+        tickers,
+        provider,
+        fx,
+        output_dir,
+        depth="screen" if args.screen else "dossier",
+        style=args.style,
+    )
     print(f"run {run.id}")
     for todo in run.todos:
         detail = f"\t{todo.detail}" if todo.detail else ""

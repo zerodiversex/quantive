@@ -1,0 +1,8 @@
+id: canslim_v1
+slot: valuation
+kind: engine
+runner: canslim_valuation
+steps:
+  - read_the_verdict
+  - write_the_score
+tools: []

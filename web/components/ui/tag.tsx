@@ -20,6 +20,12 @@ function toneClass(tone: string | null) {
       return "bg-bad";
     case "asset_play":
       return "bg-lilac";
+    case "setup":
+      return "bg-good";
+    case "no_setup":
+      return "bg-bad";
+    case "incomplete":
+      return "bg-brass";
     default:
       return "bg-muted";
   }

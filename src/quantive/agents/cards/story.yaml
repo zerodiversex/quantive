@@ -1,0 +1,8 @@
+id: story_v1
+slot: story
+kind: draft
+steps:
+  - read_the_record
+  - write_the_story
+tools: []
+prompt: story_v1.md

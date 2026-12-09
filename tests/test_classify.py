@@ -1,4 +1,4 @@
-from quantive.classify import classify
+from quantive.classify import bank_classify, classify
 from quantive.features import FeatureSnapshot
 
 
@@ -184,7 +184,7 @@ def test_pegy_matches_lynchs_worked_example():
     result = classify(
         snapshot(
             eps_cagr_3y=0.12,
-            revenue_cagr_3y=0.1,
+            revenue_cagr_3y=0.12,
             dividend_yield=0.03,
             trailing_pe=10.0,
             eps_latest=5.0,
@@ -214,33 +214,75 @@ def test_pegy_is_blank_when_earnings_growth_is_negative():
     assert result.confidence == "low"
 
 
-def test_bank_with_stalwart_growth_stays_unclassified():
+def test_bank_with_stalwart_growth_is_labeled_from_the_numbers():
     result = classify(
         snapshot(
             industry="Banks - Regional",
             eps_cagr_3y=0.12,
-            revenue_cagr_3y=0.08,
+            revenue_cagr_3y=0.12,
             dividend_yield=0.04,
             trailing_pe=8.0,
             market_cap_eur=30_000_000_000,
         )
     )
-    assert result.category.value == "unclassified"
+    assert result.category.value == "stalwart"
     assert "financial" in result.flags
+    assert result.confidence == "medium"
     assert result.pegy is not None
     assert abs(result.pegy - (8 / 16)) < 1e-9
+    assert any("Capital and bad loans" in line for line in result.trace)
 
 
-def test_a_reit_and_a_holding_company_stay_unclassified():
-    reit = classify(snapshot(industry="REIT - Diversified", eps_cagr_3y=0.12, revenue_cagr_3y=0.1))
-    holding = classify(snapshot(industry="Holding Companies", eps_cagr_3y=0.04, dividend_yield=0.04))
-    assert reit.category.value == "unclassified"
+def test_a_bank_with_unconfirmed_earnings_is_not_a_fast_grower():
+    result = bank_classify(
+        snapshot(
+            playbook="bank",
+            industry="Banks",
+            eps_cagr_3y=0.657,
+            revenue_cagr_3y=None,
+            trailing_pe=8.3,
+            market_cap_eur=48_700_000_000,
+            dividend_yield=0.016,
+            eps_latest=7.0,
+        )
+    )
+    assert result.category.value == "unclassified"
+    assert result.confidence == "low"
+    assert "unconfirmed_earnings" in result.flags
+    assert "hot_growth" in result.flags
+    assert "no_longer_small" in result.flags
+    assert result.pegy is not None
+    assert result.pegy_band is None
+    assert any("not labeled a fast grower" in line for line in result.trace)
+    assert any("not the buy test for a bank" in line for line in result.trace)
+    assert any("not a fast grower, a stalwart, or a slow grower" in line for line in result.trace)
+
+
+def test_a_bank_whose_revenue_confirms_can_still_be_a_fast_grower():
+    result = bank_classify(
+        snapshot(
+            playbook="bank",
+            eps_cagr_3y=0.25,
+            revenue_cagr_3y=0.20,
+            market_cap_eur=2_000_000_000,
+            dividend_yield=0.01,
+        )
+    )
+    assert result.category.value == "fast_grower"
+    assert result.pegy is not None
+    assert result.pegy_band is None
+
+
+def test_a_reit_and_a_holding_company_use_the_growth_numbers():
+    reit = classify(snapshot(industry="REIT - Diversified", eps_cagr_3y=0.12, revenue_cagr_3y=0.12))
+    holding = classify(snapshot(industry="Holding Companies", eps_cagr_3y=0.04, dividend_yield=0.04, price_to_book=1.5))
+    assert reit.category.value == "stalwart"
     assert "reit" in reit.flags
-    assert holding.category.value == "unclassified"
+    assert holding.category.value == "slow_grower"
     assert "holding" in holding.flags
 
 
-def test_earnings_that_diverge_from_revenue_do_not_make_a_fast_grower():
+def test_earnings_that_diverge_from_revenue_are_not_a_fast_grower():
     result = classify(
         snapshot(
             industry="Apparel Retail",
@@ -251,18 +293,85 @@ def test_earnings_that_diverge_from_revenue_do_not_make_a_fast_grower():
         )
     )
     assert result.category.value == "unclassified"
+    assert result.confidence == "low"
+    assert "unconfirmed_earnings" in result.flags
     assert "earnings_revenue_diverge" in result.flags
+    assert result.pegy_band == "poor"
 
 
-def test_small_moderate_grower_is_not_a_stalwart():
+def test_missing_revenue_does_not_make_an_operating_company_a_fast_grower():
     result = classify(
         snapshot(
-            eps_cagr_3y=0.12,
-            market_cap_eur=800_000_000,
+            industry="Apparel Retail",
+            eps_cagr_3y=0.657,
+            revenue_cagr_3y=None,
+            trailing_pe=8.3,
+            market_cap_eur=2_000_000_000,
+            dividend_yield=0.016,
+            eps_latest=7.0,
         )
     )
     assert result.category.value == "unclassified"
+    assert "unconfirmed_earnings" in result.flags
+    assert result.pegy is not None
+    assert result.pegy_band is None
+    assert any("not a buy band" in line for line in result.trace)
+
+
+def test_small_moderate_grower_stays_a_stalwart_below_the_size_floor():
+    result = classify(
+        snapshot(
+            eps_cagr_3y=0.12,
+            revenue_cagr_3y=0.12,
+            market_cap_eur=800_000_000,
+        )
+    )
+    assert result.category.value == "stalwart"
+    assert result.confidence == "low"
     assert "moderate_growth_small" in result.flags
+
+
+def test_a_lower_revenue_rate_is_what_pegy_uses():
+    result = classify(
+        snapshot(
+            eps_cagr_3y=0.12,
+            revenue_cagr_3y=0.08,
+            dividend_yield=0.03,
+            trailing_pe=10.0,
+            eps_latest=5.0,
+        )
+    )
+    assert result.category.value == "stalwart"
+    assert result.pegy is not None
+    assert abs(result.pegy - (10 / 11)) < 1e-9
+    assert any("PEGY uses 8.0%" in line for line in result.trace)
+
+
+def test_unknown_industry_with_volatile_earnings_is_cyclical():
+    result = classify(
+        snapshot(
+            industry="Widgets",
+            eps_cagr_3y=0.22,
+            revenue_cagr_3y=0.18,
+            earnings_cv=0.8,
+            dividend_yield=0.0,
+        )
+    )
+    assert result.category.value == "cyclical"
+    assert "looks_like_fast_grower" in result.flags
+
+
+def test_a_stable_industry_keeps_its_growth_label_when_earnings_are_volatile():
+    result = classify(
+        snapshot(
+            industry="Household & Personal Products",
+            eps_cagr_3y=0.12,
+            revenue_cagr_3y=0.10,
+            earnings_cv=0.8,
+        )
+    )
+    assert result.category.value == "stalwart"
+    assert "volatile_earnings" in result.flags
 
 
 def test_boundary_growth_lowers_confidence():

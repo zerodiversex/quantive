@@ -1,8 +1,0 @@
-{
-  "id": "lynch_v1",
-  "slot": "classify",
-  "kind": "engine",
-  "runner": "lynch_classify",
-  "steps": ["read_the_rules", "write_the_label"],
-  "tools": []
-}

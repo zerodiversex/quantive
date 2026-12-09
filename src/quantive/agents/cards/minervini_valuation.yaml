@@ -1,0 +1,8 @@
+id: minervini_v1
+slot: valuation
+kind: engine
+runner: minervini_valuation
+steps:
+  - read_the_verdict
+  - write_the_score
+tools: []

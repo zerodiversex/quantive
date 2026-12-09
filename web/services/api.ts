@@ -29,6 +29,7 @@ export async function loadCompany(ticker: string): Promise<CompanyRecord | null>
 
 export type ClassifyResult = {
   id: string | null;
+  status: string;
   rows: Row[];
   todos: Todo[];
   screen: ScreenLine[];
@@ -45,14 +46,94 @@ export async function fetchSampleTickers(): Promise<string[]> {
   return body.tickers;
 }
 
-export async function classifyTickers(tickers: string[]): Promise<ClassifyResult> {
+export type StrategyPrompt = {
+  file: string;
+  system: string;
+  base: string;
+  rewrite: string;
+};
+
+export type StrategySlot = {
+  slot: string;
+  agent_id: string;
+  steps: string[];
+  model: string | null;
+  tools: string[];
+  prompt: StrategyPrompt | null;
+};
+
+export type StrategyInfo = {
+  id: string;
+  label: string;
+  classify_steps: string[];
+  valuation_steps: string[];
+  slots: StrategySlot[];
+};
+
+export async function fetchStyles(): Promise<StrategyInfo[]> {
+  const response = await fetch(`${API}/styles`);
+  const body = await readJson(response);
+  if (!response.ok) throw new Error(detail(body, "The strategy list did not load."));
+  if (!Array.isArray(body)) throw new Error("The strategy list did not load.");
+  return body.flatMap((item) => {
+    if (!isRecord(item) || typeof item.id !== "string" || typeof item.label !== "string") return [];
+    return [
+      {
+        id: item.id,
+        label: item.label,
+        classify_steps: strings(item.classify_steps),
+        valuation_steps: strings(item.valuation_steps),
+        slots: strategySlots(item.slots),
+      },
+    ];
+  });
+}
+
+export async function classifyTickers(tickers: string[], style: string): Promise<ClassifyResult> {
   const response = await fetch(`${API}/classify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tickers }),
+    body: JSON.stringify({ tickers, style }),
   });
   const body = await readJson(response);
   if (!response.ok) throw new Error(detail(body, "Classification failed."));
+  return parseResult(body);
+}
+
+export async function startClassification(tickers: string[], style: string): Promise<string> {
+  const response = await fetch(`${API}/classify/start`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tickers, style }),
+  });
+  const body = await readJson(response);
+  if (!response.ok) throw new Error(detail(body, "Classification failed."));
+  return startedId(body);
+}
+
+export async function startOne(ticker: string, style: string): Promise<string> {
+  const response = await fetch(`${API}/classify/one`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticker, style }),
+  });
+  const body = await readJson(response);
+  if (!response.ok) throw new Error(detail(body, "Classification failed."));
+  return startedId(body);
+}
+
+function startedId(body: unknown): string {
+  if (!isRecord(body) || typeof body.id !== "string" || !body.id) {
+    throw new Error("Classification failed.");
+  }
+  return body.id;
+}
+
+export async function fetchRun(id: string): Promise<ClassifyResult | null> {
+  const response = await fetch(`${API}/runs/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (response.status === 404) return null;
+  const body = await readJson(response);
+  if (!response.ok) throw new Error(detail(body, "The run did not load."));
   return parseResult(body);
 }
 
@@ -70,6 +151,7 @@ function parseResult(body: unknown): ClassifyResult {
   if (!isRecord(body) || !Array.isArray(body.rows)) throw new Error("Classification failed.");
   return {
     id: typeof body.id === "string" ? body.id : null,
+    status: typeof body.status === "string" ? body.status : "completed",
     rows: body.rows.map(parseRow),
     todos: parseTodos(body.todos),
     screen: parseScreen(body.screen),
@@ -138,6 +220,33 @@ function parseBook(value: unknown): BookRecord | null {
     ];
   });
   return { status: value.status, cash: value.cash, lines };
+}
+
+function strategySlots(value: unknown): StrategySlot[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (!isRecord(item) || typeof item.slot !== "string" || typeof item.agent_id !== "string") return [];
+    return [
+      {
+        slot: item.slot,
+        agent_id: item.agent_id,
+        steps: strings(item.steps),
+        model: typeof item.model === "string" ? item.model : null,
+        tools: strings(item.tools),
+        prompt: strategyPrompt(item.prompt),
+      },
+    ];
+  });
+}
+
+function strategyPrompt(value: unknown): StrategyPrompt | null {
+  if (!isRecord(value) || typeof value.file !== "string") return null;
+  return {
+    file: value.file,
+    system: typeof value.system === "string" ? value.system : "",
+    base: typeof value.base === "string" ? value.base : "",
+    rewrite: typeof value.rewrite === "string" ? value.rewrite : "",
+  };
 }
 
 function strings(value: unknown): string[] {

@@ -8,10 +8,9 @@ export default function NotFound() {
   return (
     <PageFrame>
       <SiteHeader />
-      <p className="mt-5 text-[0.7rem] tracking-[0.16em] text-bad uppercase">404</p>
-      <p className="mt-2 max-w-md text-sm">This address is not a Quantive page.</p>
+      <p className="mt-5 text-sm text-bad">bash: page: No such file or directory</p>
       <Link href="/" className={`${primaryButtonClass} mt-4 inline-block`}>
-        Back to classify
+        cd ~
       </Link>
     </PageFrame>
   );

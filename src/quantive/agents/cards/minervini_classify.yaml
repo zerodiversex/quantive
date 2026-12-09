@@ -1,0 +1,13 @@
+id: minervini_v1
+slot: classify
+kind: engine
+runner: minervini_classify
+steps:
+  - price_above_averages
+  - average_stack
+  - distance_from_range
+  - relative_strength
+  - earnings_acceleration
+  - volatility_contraction
+  - write_the_verdict
+tools: []

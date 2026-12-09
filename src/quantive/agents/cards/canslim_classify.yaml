@@ -1,0 +1,14 @@
+id: canslim_v1
+slot: classify
+kind: engine
+runner: canslim_classify
+steps:
+  - current_earnings
+  - annual_earnings
+  - new_factor
+  - supply_demand
+  - leader
+  - sponsorship
+  - market_direction
+  - write_the_verdict
+tools: []

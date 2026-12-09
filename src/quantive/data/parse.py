@@ -89,6 +89,8 @@ def statements_from_frames(
         lease_liabilities=latest_from_frame(balance, ("Capital Lease Obligations",)),
         minority_interest=latest_from_frame(balance, ("Minority Interest",)),
         project_finance_debt=latest_from_frame(balance, ("Project Finance Debt",)),
+        tangible_equity=_number(info.get("tangibleBookValue")),
+        business_summary=_summary(info.get("longBusinessSummary")),
     )
 
 
@@ -228,3 +230,10 @@ def _number(value: Any) -> float | None:
     if math.isnan(number) or math.isinf(number):
         return None
     return number
+
+
+def _summary(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = " ".join(value.split())
+    return text or None

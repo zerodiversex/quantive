@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -24,6 +26,7 @@ class Run:
             tickers=list(tickers),
             todos=default_todos(),
         )
+        self._write_lock = threading.Lock()
         self.log = run_logger(output_dir / "logs", self.record.id)
         self.log.info("started tickers=%s", ",".join(tickers) or "-")
 
@@ -31,6 +34,16 @@ class Run:
         todo = self._todo(todo_id)
         todo.status = StepStatus.in_progress
         self.log.info("todo=%s status=in_progress title=%s", todo.id, todo.title)
+        self.save()
+
+    def note(self, detail: str) -> None:
+        """Say what the current step is doing. This is a status, not a verdict."""
+        for todo in self.record.todos:
+            if todo.status == StepStatus.in_progress:
+                todo.detail = detail
+                self.log.info("todo=%s note=%s", todo.id, detail)
+                self.save()
+                return
 
     def complete(self, todo_id: str, detail: str | None = None) -> None:
         todo = self._todo(todo_id)
@@ -38,6 +51,7 @@ class Run:
         if detail:
             todo.detail = detail
         self.log.info("todo=%s status=completed detail=%s", todo.id, detail or "-")
+        self.save()
 
     def fail(self, todo_id: str, detail: str) -> None:
         todo = self._todo(todo_id)
@@ -45,26 +59,34 @@ class Run:
         todo.detail = detail
         self.record.status = StepStatus.failed
         self.log.error("todo=%s status=failed detail=%s", todo.id, detail)
+        self.save()
 
     def add_rows(self, rows: list[ClassificationRow]) -> None:
         self.record.rows = rows
 
     def finish(self) -> RunRecord:
-        if self.record.status != StepStatus.failed:
-            self.record.status = StepStatus.completed
-        self._write()
+        with self._write_lock:
+            if self.record.status != StepStatus.failed:
+                self.record.status = StepStatus.completed
+            self._write(copy=True)
         self.log.info("finished status=%s rows=%s", self.record.status.value, len(self.record.rows))
         return self.record
 
     def save(self) -> RunRecord:
-        self._write()
+        """Write the file the page polls. The database copy waits for finish."""
+        with self._write_lock:
+            self._write(copy=False)
         return self.record
 
-    def _write(self) -> None:
+    def _write(self, *, copy: bool) -> None:
         path = self.output_dir / "runs" / f"{self.record.id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.loads(self.record.model_dump_json())
-        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        _replace(temporary, path)
+        if not copy:
+            return
         from quantive.db import copy_saved
 
         copy_saved("run", self.record.id, path, payload, self.output_dir)
@@ -74,3 +96,15 @@ class Run:
             if todo.id == todo_id:
                 return todo
         raise KeyError(todo_id)
+
+
+def _replace(temporary: Path, path: Path) -> None:
+    """Replace the run file. A reader on Windows can hold it for a moment."""
+    for attempt in range(5):
+        try:
+            temporary.replace(path)
+            return
+        except PermissionError:
+            if attempt == 4:
+                raise
+            time.sleep(0.05)

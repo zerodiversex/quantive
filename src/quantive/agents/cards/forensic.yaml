@@ -1,0 +1,9 @@
+id: forensic_v1
+slot: forensic
+kind: draft
+steps:
+  - read_stored_ratios
+  - note_adjustments
+  - flag_claim_kinds
+tools: []
+prompt: forensic_v1.md

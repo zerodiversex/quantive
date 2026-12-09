@@ -57,8 +57,8 @@ function SeriesTable({ statements }: { statements: Statements }) {
   if (width === 0) return <Gap>No annual series is on the record.</Gap>;
   const headers = Array.from({ length: width }, (_, index) => (index === 0 ? "Latest" : `Prior ${index}`));
   return (
-    <div className="overflow-x-auto border border-rule">
-      <table className="w-full border-collapse text-left text-xs">
+    <div className="min-w-0 overflow-x-auto border border-rule">
+      <table className="w-full min-w-[28rem] border-collapse text-left text-xs">
         <thead className="tracking-[0.12em] text-muted uppercase">
           <tr className="border-b border-rule">
             <th className="px-3 py-2 font-medium">Series</th>

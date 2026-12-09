@@ -44,6 +44,7 @@ export const INPUT_LABELS: Record<string, string> = {
   share_change: "Share change",
   earnings_cv: "Earnings variation",
   inventory: "Inventory",
+  inventory_days: "Inventory days",
   debt_to_equity: "Debt / equity",
   total_cash: "Cash",
   total_debt: "Total debt",

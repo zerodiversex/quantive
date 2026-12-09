@@ -51,41 +51,16 @@ _FLAG_KINDS = (
 _WEIGHT = re.compile(r"\bweight\b", re.IGNORECASE)
 Completer = Callable[[str, str], dict]
 
-_SYSTEMS = {
-    "business": (
-        "You describe what the company sells, who buys it, whether a moat is in the claims, and the business risks. "
-        "Use only the claims and metrics in the JSON. Cite claim_ids from that list. "
-        "Do not invent a figure. Do not assign a Lynch category. Do not state a portfolio weight. "
-        "If a fact is absent, say it is not in the accepted claims."
-    ),
-    "forensic": (
-        "You interpret earnings quality from the stored metrics and the claims. "
-        "Use only those claim_ids and metric keys. Do not recompute a ratio. "
-        "Do not invent a figure. Do not assign a Lynch category. Do not state a portfolio weight. "
-        "Flags may repeat a claim kind that is already in the JSON and nothing else."
-    ),
-    "growth": (
-        "You describe historical growth, management guidance, and whether a target can be compared with a result. "
-        "Use only the claims and metrics in the JSON. Cite claim_ids from that list. "
-        "Do not invent a figure. Do not assign a Lynch category. Do not state a portfolio weight. "
-        "If a target or a result is absent, say it is not on the record."
-    ),
-}
-
 
 def _card(kind: str, row: ClassificationRow):
     """The prompts on the registered card. The Python text is only a fallback."""
     from quantive.agents import resolve
-    from quantive.agents.spec import Prompts
+    from quantive.agents.load import PROMPTS, read_prompt_file
 
     spec = resolve(kind, row)
     if spec.prompts is not None:
         return spec.prompts
-    return Prompts(
-        system=_SYSTEMS[kind],
-        base={"business": "Business section.", "forensic": "Forensic section.", "growth": "Growth section."}[kind],
-        rewrite="The draft cited a figure, a claim, a category, or a weight that is not allowed.",
-    )
+    return read_prompt_file(PROMPTS / f"{kind}_v1.md")
 
 
 def evidence_packet(row: ClassificationRow) -> dict:
@@ -95,9 +70,15 @@ def evidence_packet(row: ClassificationRow) -> dict:
         if value is None or isinstance(value, bool):
             continue
         metrics[key] = value
+    decision = row.industry_decision
     return {
         "ticker": row.ticker,
         "name": row.name,
+        "playbook": decision.playbook if decision else None,
+        "industry": decision.industry if decision else (row.inputs or {}).get("industry"),
+        "sub_industry": decision.sub_industry if decision else None,
+        "end_market": decision.end_market if decision else None,
+        "metrics": list(decision.metrics) if decision else [],
         "claims": [
             {"claim_id": claim.claim_id, "quote": claim.quote, "period": claim.period}
             for claim in row.claims
@@ -155,11 +136,14 @@ def _section(kind: str, row: ClassificationRow, complete: Completer):
                 continue
             draft = _models(kind).model_validate(raw)
         except Exception:
+            fallback.draft = "fallback"
             return fallback
         kept = _keep(kind, draft, row)
         if kept is not None:
+            kept.draft = "model" if _attempt == 0 else "rewritten"
             return kept
         note = _card(kind, row).rewrite
+    fallback.draft = "fallback"
     return fallback
 
 
@@ -278,56 +262,20 @@ def _live_complete() -> Completer | None:
         return None
 
     def complete(kind: str, prompt: str) -> dict:
-        return anthropic_json(_card(kind, ClassificationRow(ticker="card")).system, _schema(kind), prompt, api_key=key)
+        from quantive.agents import resolve
+        from quantive.story import STORY_MODEL
+
+        row = ClassificationRow(ticker="card")
+        spec = resolve(kind, row)
+        return anthropic_json(
+            _card(kind, row).system,
+            _models(kind),
+            prompt,
+            api_key=key,
+            name=spec.model or STORY_MODEL,
+        )
 
     return complete
-
-
-def _schema(kind: str) -> dict:
-    text = {"type": "string"}
-    claims = {"type": "array", "items": {"type": "string"}}
-    if kind == "business":
-        return _object(
-            ["status", "sells", "customers", "moat", "risks", "claim_ids"],
-            {
-                "status": text,
-                "sells": text,
-                "customers": text,
-                "moat": text,
-                "risks": claims,
-                "claim_ids": claims,
-            },
-        )
-    if kind == "forensic":
-        return _object(
-            ["status", "earnings_quality", "flags", "claim_ids", "metric_keys"],
-            {
-                "status": text,
-                "earnings_quality": text,
-                "flags": claims,
-                "claim_ids": claims,
-                "metric_keys": claims,
-            },
-        )
-    return _object(
-        ["status", "historical", "guidance", "execution", "claim_ids"],
-        {
-            "status": text,
-            "historical": text,
-            "guidance": text,
-            "execution": text,
-            "claim_ids": claims,
-        },
-    )
-
-
-def _object(required: list[str], properties: dict) -> dict:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": required,
-        "properties": properties,
-    }
 
 
 def forensic_from_record(row: ClassificationRow) -> ForensicRead:
@@ -342,17 +290,23 @@ def forensic_from_record(row: ClassificationRow) -> ForensicRead:
     flags = [quote.kind for quote in quotes if quote.kind in _FLAG_KINDS]
     notes = ["Earnings quality uses the stored ratios."]
     if "lease_liabilities" in keys:
-        notes.append("IFRS 16 lease liabilities are stored beside corporate debt.")
+        notes.append("IFRS 16 lease liabilities are included in total debt.")
     if "project_finance_debt" in keys:
         notes.append("Project-finance debt is stored separately from corporate debt.")
     if "minority_interest" in keys:
         notes.append("Minority interest is on the statement.")
+    selected = list(row.industry_decision.metrics) if row.industry_decision is not None else []
+    if "cet1" in selected or "bad_loan_ratio" in selected:
+        cet1 = "present" if any(quote.kind == "cet1" for quote in quotes) or (row.inputs or {}).get("cet1") is not None else "absent"
+        loans = "present" if any(quote.kind == "bad_loans" for quote in quotes) or (row.inputs or {}).get("bad_loan_ratio") is not None else "absent"
+        notes.append(f"CET1 is {cet1}. Bad loans are {loans}.")
     return ForensicRead(
         status="written",
         earnings_quality=" ".join(notes),
         flags=flags,
         claim_ids=claim_ids,
         metric_keys=keys,
+        draft="fallback",
     )
 
 

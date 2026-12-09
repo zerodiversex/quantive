@@ -5,27 +5,12 @@ from collections.abc import Callable
 
 from quantive.agents.spec import FORBIDDEN_OUTPUT_FIELDS
 from quantive.mandate import allowed_actions
-from quantive.models import ClassificationRow, CommitteeOutput, FundDecision
+from quantive.models import CONVICTION_LEVELS, KILL_MENU, ClassificationRow, CommitteeOutput, FundDecision
 from quantive.specialists import record_problems
 from quantive.story import anthropic_json, read_api_key
 
-KILL_MENU = (
-    "debt_increase",
-    "dividend_uncovered",
-    "quality_drop",
-    "pegy_leaves_attractive",
-    "review_flag",
-    "share_count_increase",
-)
-_ORDER = ("low", "medium", "high")
+_ORDER = CONVICTION_LEVELS
 Completer = Callable[[str], dict]
-
-_SYSTEM = (
-    "You choose one fund action for a listing whose Lynch category is already decided. "
-    "The category is not a buy signal. Pick an action from the allowed list and no other. "
-    "Kill criteria must come from the menu in the instructions. "
-    "Use only figures that appear in the JSON. Do not invent a figure, assign a different category, or state a portfolio weight."
-)
 
 
 def committee_prompt(row: ClassificationRow) -> str:
@@ -33,6 +18,8 @@ def committee_prompt(row: ClassificationRow) -> str:
     packet = {
         "ticker": row.ticker,
         "name": row.name,
+        "playbook": row.industry_decision.playbook if row.industry_decision else None,
+        "sub_industry": row.industry_decision.sub_industry if row.industry_decision else None,
         "category": row.category,
         "category_label": row.category_label,
         "allowed": allowed_actions(row),
@@ -72,11 +59,12 @@ def decide_row(
             if chosen is not None:
                 source = "model"
     if chosen is None:
+        action_name = _default_action(row, allowed)
         chosen = CommitteeOutput(
-            action=_default_action(row, allowed),
+            action=action_name,
             thesis=_thesis(row, allowed),
             kill_criteria=_criteria(row),
-            conviction=None,
+            conviction=_conviction(action_name),
         )
         source = "record"
     action = chosen.action if chosen.action in allowed else _default_action(row, allowed)
@@ -130,34 +118,31 @@ def _live_complete() -> Completer | None:
     if not key:
         return None
 
-    def complete(prompt: str) -> dict:
-        return anthropic_json(_card(ClassificationRow(ticker="card")).system, _schema(), prompt, api_key=key)
+    def complete(prompt: str) -> CommitteeOutput:
+        from quantive.agents import resolve
+        from quantive.story import STORY_MODEL
+
+        row = ClassificationRow(ticker="card")
+        spec = resolve("decide", row)
+        return anthropic_json(
+            _card(row).system,
+            CommitteeOutput,
+            prompt,
+            api_key=key,
+            name=spec.model or STORY_MODEL,
+        )
 
     return complete
 
 
-def _schema() -> dict:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["action", "thesis", "kill_criteria", "conviction"],
-        "properties": {
-            "action": {"type": "string", "enum": ["pass", "watch", "initiate"]},
-            "thesis": {"type": "string"},
-            "kill_criteria": {"type": "array", "items": {"type": "string", "enum": list(KILL_MENU)}},
-            "conviction": {"type": "string", "enum": list(_ORDER)},
-        },
-    }
-
-
 def _card(row: ClassificationRow):
     from quantive.agents import resolve
-    from quantive.agents.spec import Prompts
+    from quantive.agents.load import PROMPTS, read_prompt_file
 
     spec = resolve("decide", row)
     if spec.prompts is not None:
         return spec.prompts
-    return Prompts(system=_SYSTEM, base="Choose the fund action from this record.", rewrite=_SYSTEM)
+    return read_prompt_file(PROMPTS / "committee_v1.md")
 
 
 def _default_action(row: ClassificationRow, allowed: list[str]) -> str:

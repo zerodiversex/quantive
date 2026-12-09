@@ -12,17 +12,26 @@ export function CompanyHeader({ company }: { company: CompanyRecord }) {
   const identity = [company.ticker, company.issuer?.exchange, currency, company.issuer?.isin].filter(Boolean);
   return (
     <header className="grid gap-4">
-      <p className="text-[0.7rem] tracking-[0.14em] uppercase">
-        <Link href="/" className="text-brass hover:text-signal">
-          Quantive
-        </Link>
-        <Link href="/flow" className="ml-3 text-muted hover:text-signal">
-          Flow
-        </Link>
+      <p className="text-sm">
+        <span className="text-brass">quantive</span>
+        <span className="text-muted">@fund</span>
+        <span className="text-signal">:~/companies/{company.ticker}</span>
+        <span className="text-paper">$ cat record</span>
       </p>
+      <nav className="flex flex-wrap gap-4 text-xs">
+        <Link href="/" className="inline-flex min-h-11 items-center text-muted hover:text-signal">
+          classify
+        </Link>
+        <Link href="/strategies" className="inline-flex min-h-11 items-center text-muted hover:text-signal">
+          strategies
+        </Link>
+        <Link href="/flow" className="inline-flex min-h-11 items-center text-muted hover:text-signal">
+          flow
+        </Link>
+      </nav>
       <div className="flex flex-wrap items-end justify-between gap-3 border-b border-rule pb-3">
         <div>
-          <h1 className="text-lg tracking-[0.08em]">{company.name || company.ticker}</h1>
+          <h1 className="text-lg tracking-[0.08em] break-words">{company.name || company.ticker}</h1>
           <p className="mt-1 text-[0.7rem] tracking-[0.12em] text-muted uppercase">{identity.join(" · ")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -57,14 +66,13 @@ function FundDecision({ company }: { company: CompanyRecord }) {
   const fund = company.fund;
   const weight = company.weight == null ? "—" : `${(company.weight * 100).toFixed(2)}%`;
   return (
-    <section className="border border-rule px-3 py-3">
-      <p className="text-[0.65rem] tracking-[0.12em] text-brass uppercase">Fund decision</p>
+      <section className="border border-rule px-3 py-3">
+      <p className="text-[0.65rem] tracking-[0.12em] text-brass"># fund</p>
       <p className="mt-2 text-sm">
         <span className={actionClass(fund?.action)}>{fund?.action || "no action"}</span>
         {fund?.conviction ? <span className="text-muted">{` · ${fund.conviction} conviction`}</span> : null}
         <span className="text-signal">{` · weight ${weight}`}</span>
       </p>
-      <p className="mt-1 text-xs text-muted">The Lynch category is not this action.</p>
       {company.state === "blocked" && company.block_reason ? <p className="mt-1 text-xs text-bad">{company.block_reason}</p> : null}
       {company.state === "stale" ? <p className="mt-1 text-xs text-brass">The decision is stale. The weight was left unchanged.</p> : null}
       {fund?.kill_criteria?.length ? (

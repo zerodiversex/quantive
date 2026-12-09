@@ -1,0 +1,10 @@
+id: industry_v1
+slot: industry
+kind: draft
+steps:
+  - read_the_description
+  - name_the_industry
+  - name_the_sub_industry
+  - choose_the_metrics
+tools: []
+prompt: industry_v1.md

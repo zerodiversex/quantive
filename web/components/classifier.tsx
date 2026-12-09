@@ -18,13 +18,17 @@ export function Classifier() {
       <SiteHeader runId={state.runId} />
       <TickerForm
         tickers={state.tickers}
+        history={state.history}
         busy={state.busy}
+        strategy={state.strategy.label}
         onChange={state.setTickers}
         onClassify={() => void state.classify()}
         onSample={() => void state.loadSample()}
       />
       {state.error ? <Notice>{state.error}</Notice> : null}
-      {state.todos.length > 0 ? <StatusList title="Pipeline" aside="data/runs · data/logs" items={state.todos} /> : null}
+      {state.todos.length > 0 ? (
+        <StatusList title="# pipeline" aside={state.progress || undefined} items={state.todos} />
+      ) : null}
       <ScreenList lines={state.screen} />
       <Portfolio book={state.book} />
       {state.rows.length > 0 ? (

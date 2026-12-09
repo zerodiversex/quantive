@@ -1,0 +1,5 @@
+{
+  "lynch": {"label": "Lynch", "classify": "lynch_v1", "valuation": "lynch_v1"},
+  "canslim": {"label": "CANSLIM", "classify": "canslim_v1", "valuation": "canslim_v1"},
+  "minervini": {"label": "Minervini", "classify": "minervini_v1", "valuation": "minervini_v1"}
+}

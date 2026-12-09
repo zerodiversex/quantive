@@ -1,14 +1,26 @@
 @import "tailwindcss";
 
 :root {
-  --background: #07080a;
-  --foreground: #e7e4dc;
-  --rule: #2c3138;
+  --background: #0b0d0b;
+  --foreground: #d7e6cc;
+  --rule: #243028;
   --amber: #e4a15a;
-  --signal: #8fd8ff;
+  --signal: #7dffb3;
   --good: #3ddc97;
   --bad: #ff6b5a;
-  --muted: #8b9088;
+  --muted: #7d8a78;
+  --panel: #101410;
+  --ink: #0b0d0b;
+  --paper: #d7e6cc;
+  --row: #141a14;
+  --stone: #c8c2b4;
+  --lilac: #d7c4ff;
+  --gutter: 0.75rem;
+  --gutter-wide: 1.25rem;
+  --page: 72rem;
+  --screen-sm: 40rem;
+  --screen-lg: 64rem;
+  --tap: 2.75rem;
 }
 
 @theme inline {
@@ -20,27 +32,54 @@
   --color-bad: var(--bad);
   --color-muted: var(--muted);
   --color-rule: var(--rule);
-  --color-panel: #0c0e11;
-  --color-ink: #07080a;
-  --color-paper: #e7e4dc;
-  --color-row: #12151a;
-  --color-stone: #c8c2b4;
-  --color-lilac: #d7c4ff;
+  --color-panel: var(--panel);
+  --color-ink: var(--ink);
+  --color-paper: var(--paper);
+  --color-row: var(--row);
+  --color-stone: var(--stone);
+  --color-lilac: var(--lilac);
+  --breakpoint-sm: 40rem;
+  --breakpoint-lg: 64rem;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 body {
   background-color: var(--background);
-  background-image:
-    linear-gradient(rgb(143 216 255 / 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgb(143 216 255 / 0.035) 1px, transparent 1px);
-  background-size: 56px 56px;
   color: var(--foreground);
   font-family: var(--font-mono), ui-monospace, monospace;
   color-scheme: dark;
+  overflow-x: clip;
 }
 
+.shell {
+  margin-inline: auto;
+  display: flex;
+  width: 100%;
+  max-width: var(--page);
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 1rem var(--gutter);
+}
+
+.shell-bleed {
+  margin-inline: calc(var(--gutter) * -1);
+  padding-inline: var(--gutter);
+}
+
+@media (min-width: 40rem) {
+  .shell {
+    padding-inline: var(--gutter-wide);
+  }
+
+  .shell-bleed {
+    margin-inline: calc(var(--gutter-wide) * -1);
+    padding-inline: var(--gutter-wide);
+  }
+}
+
+input,
 textarea,
 select,
 button {
@@ -49,12 +88,12 @@ button {
 
 ::selection {
   background: var(--amber);
-  color: #07080a;
+  color: var(--ink);
 }
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--amber) #07080a;
+  scrollbar-color: var(--amber) var(--background);
 }
 
 @supports selector(::-webkit-scrollbar) {
@@ -126,7 +165,7 @@ button {
 .company-tabs:has(#sources:target) a[href="#sources"],
 .company-tabs:has(#history:target) a[href="#history"] {
   border-color: var(--signal);
-  background: #0c0e11;
+  background: var(--panel);
   color: var(--signal);
 }
 
@@ -140,13 +179,15 @@ button {
 .company-tabs:has(#thesis:target) a[href="#thesis"]::before,
 .company-tabs:has(#sources:target) a[href="#sources"]::before,
 .company-tabs:has(#history:target) a[href="#history"]::before {
-  content: "> ";
+  content: "$ ";
 }
 
 .command:focus-within {
-  border-color: var(--amber);
+  border-color: var(--signal);
 }
 
+.command input:focus,
+.command input:focus-visible,
 .command textarea:focus,
 .command textarea:focus-visible,
 select:focus,
@@ -154,13 +195,18 @@ select:focus-visible {
   outline: none;
 }
 
+.shell-input {
+  caret-color: var(--signal);
+}
+
+input::placeholder,
 textarea::placeholder {
   color: var(--muted);
 }
 
 .quantive-flow .react-flow {
-  --xy-background-color: #07080a;
-  --xy-background-pattern-dots-color: #2c3138;
+  --xy-background-color: var(--background);
+  --xy-background-pattern-dots-color: var(--rule);
 }
 
 .quantive-flow .react-flow__controls {
@@ -170,13 +216,13 @@ textarea::placeholder {
 }
 
 .quantive-flow .react-flow__controls-button {
-  background: var(--color-panel, #0c0e11);
+  background: var(--panel);
   border-bottom: 1px solid var(--rule);
   fill: var(--foreground);
 }
 
 .quantive-flow .react-flow__controls-button:hover {
-  background: #12151a;
+  background: var(--row);
 }
 
 .quantive-flow .flow-handle {

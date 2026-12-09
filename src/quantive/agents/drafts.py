@@ -18,6 +18,7 @@ from quantive.models import (
     ClassificationRow,
     CommitteeOutput,
     ForensicOutput,
+    IndustryOutput,
     ForensicRead,
     GrowthOutput,
     GrowthRead,
@@ -53,6 +54,10 @@ _SKILLS = {
         "Choose one action from the allowed list. The category is not the action. "
         "Do not assign a category, a ratio, a fair value, PEGY, or a weight."
     ),
+    "industry": (
+        "Name the playbook, the industry, and the sub-industry from the supplied description. "
+        "Do not assign a Lynch category, a ratio, a fair value, PEGY, an action, or a weight."
+    ),
 }
 
 
@@ -63,6 +68,7 @@ _OUTPUTS = {
     "story": Story,
     "review": RedTeamOutput,
     "committee": CommitteeOutput,
+    "industry": IndustryOutput,
 }
 
 
@@ -86,6 +92,10 @@ def register_drafts(registry) -> None:
         ("story", ("read_the_record", "write_the_story")),
         ("review", ("read_the_checks", "challenge_the_thesis")),
         ("committee", ("read_the_mandate", "choose_the_action")),
+        (
+            "industry",
+            ("read_the_description", "name_the_industry", "name_the_sub_industry", "choose_the_metrics"),
+        ),
     ):
         registry.register(
             AgentSpec(
@@ -165,7 +175,7 @@ def commit_story(row: ClassificationRow, narrator, log=None, registry=None) -> C
     row.story = story
     if drifted(row, before):
         restore(row, before, scores)
-        row.story = Story(status="skipped", note="The draft was dropped.")
+        row.story = Story(status="skipped", note="The draft was dropped.", draft="fallback")
         record(row, spec, "python_fallback")
     else:
         record(row, spec, "model" if story.status == "written" else "python_fallback")
@@ -238,15 +248,26 @@ def _accepted(draft: RedTeamOutput, row: ClassificationRow) -> bool:
     return True
 
 
+def _review_prompts():
+    from quantive.agents.load import PROMPTS, read_prompt_file
+
+    return read_prompt_file(PROMPTS / "review_v1.md")
+
+
 def _prompt(row: ClassificationRow) -> str:
     from quantive.agents import resolve
 
     checks = list(row.review.checks) if row.review is not None else []
     story = row.story.story if row.story is not None else ""
     spec = resolve("review", row)
-    base = spec.prompts.base if spec.prompts is not None else "Challenge this thesis."
+    prompts = spec.prompts if spec.prompts is not None else _review_prompts()
+    base = prompts.base
+    playbook = row.industry_decision.playbook if row.industry_decision is not None else ""
+    sub = row.industry_decision.sub_industry if row.industry_decision is not None else ""
     return (
         base + "\n"
+        f"playbook: {playbook}\n"
+        f"sub_industry: {sub}\n"
         f"category_label: {row.category_label}\n"
         f"checks: {checks}\n"
         f"story: {story}"
@@ -260,24 +281,13 @@ def _live_red_team():
 
     def complete(prompt: str) -> dict:
         from quantive.agents import resolve
+        from quantive.story import STORY_MODEL
 
         spec = resolve("review", ClassificationRow(ticker="card"))
-        system = spec.prompts.system if spec.prompts is not None else _SKILLS["review"]
-        return anthropic_json(system, _schema(), prompt, api_key=key)
+        prompts = spec.prompts if spec.prompts is not None else _review_prompts()
+        return anthropic_json(prompts.system, RedTeamOutput, prompt, api_key=key, name=spec.model or STORY_MODEL)
 
     return complete
-
-
-def _schema() -> dict:
-    return {
-        "type": "object",
-        "additionalProperties": False,
-        "required": ["material", "bear_note"],
-        "properties": {
-            "material": {"type": "boolean"},
-            "bear_note": {"type": "string"},
-        },
-    }
 
 
 def merge_output(row: ClassificationRow, callsite: str, payload, registry=None) -> str:
@@ -338,6 +348,8 @@ def _place(row: ClassificationRow, slot: str, clean: dict) -> bool:
                 row.material = True
         elif slot == "committee":
             return False
+        elif slot == "industry":
+            return False
         else:
             return False
     except Exception:
@@ -353,7 +365,7 @@ def _write_fallback(row: ClassificationRow, slot: str) -> None:
     elif slot == "growth":
         row.growth = growth_from_row(row)
     elif slot == "story":
-        row.story = Story(status="skipped", note="The draft was dropped.")
+        row.story = Story(status="skipped", note="The draft was dropped.", draft="fallback")
     elif slot == "committee":
         row.fund = decide_row(row)
 
@@ -379,7 +391,7 @@ def commit_mutation(row: ClassificationRow, callsite: str, mutate, registry=None
     elif spec.slot == "growth":
         row.growth = growth_from_row(row)
     elif spec.slot == "story":
-        row.story = Story(status="skipped", note="The draft was dropped.")
+        row.story = Story(status="skipped", note="The draft was dropped.", draft="fallback")
     elif spec.slot == "committee":
         row.fund = decide_row(row)
     record(row, spec, "python_fallback")
@@ -410,6 +422,12 @@ def _run_committee(row: ClassificationRow, complete=None):
     return decide_row(row, complete=complete)
 
 
+def _run_industry(row: ClassificationRow, complete=None) -> None:
+    from quantive.industry_agent import assign_industry
+
+    assign_industry(row, complete=complete)
+
+
 _RUNNERS = {
     "business": _run_business,
     "forensic": _run_forensic,
@@ -417,5 +435,6 @@ _RUNNERS = {
     "story": _run_story,
     "review": _run_review,
     "committee": _run_committee,
+    "industry": _run_industry,
 }
 DRAFT_RUNNERS = _RUNNERS

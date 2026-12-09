@@ -14,9 +14,8 @@ export default function FlowPage() {
     <PageFrame>
       <SiteHeader page="flow" />
       <p className="mt-4 max-w-3xl text-xs leading-5 text-stone">
-        One company record, left to right. The order is the manager&apos;s list. Click a step or an agent for a sample
-        answer from one made-up listing. A slot can later take another registered agent. The model does not pick the
-        next step.
+        # The research walk is fixed. A run follows it with the strategy plugged in on ./strategies. Click a step for
+        a sample answer from one made-up listing.
       </p>
       <div className="mt-3 flex flex-wrap gap-3 text-[0.65rem] tracking-[0.12em] uppercase">
         <span className="border border-rule px-1.5 py-0.5 text-muted">Fixed</span>

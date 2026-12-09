@@ -1,0 +1,8 @@
+id: committee_v1
+slot: committee
+kind: draft
+steps:
+  - read_the_mandate
+  - choose_the_action
+tools: []
+prompt: committee_v1.md

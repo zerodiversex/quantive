@@ -1,0 +1,10 @@
+id: business_v1
+slot: business
+kind: draft
+steps:
+  - identify_business_model
+  - identify_customers
+  - assess_competitive_advantage
+  - identify_business_risks
+tools: []
+prompt: business_v1.md

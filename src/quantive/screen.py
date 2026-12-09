@@ -16,6 +16,8 @@ def rank_rows(rows: list[ClassificationRow]) -> list[ScreenLine]:
             category=row.category,
             valuation=row.scores.valuation.score if row.scores else None,
             financials=row.scores.financials.score if row.scores else None,
+            pegy=row.pegy,
+            pegy_band=row.pegy_band,
         )
         for index, row in enumerate(ordered, start=1)
     ]

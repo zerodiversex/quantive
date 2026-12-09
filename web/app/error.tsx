@@ -18,7 +18,7 @@ export default function Error({
       <Notice>{error.message || "This page failed to render."}</Notice>
       <div className="mt-4">
         <Button type="button" onClick={() => reset()}>
-          Try again
+          retry
         </Button>
       </div>
     </PageFrame>

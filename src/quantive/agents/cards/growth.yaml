@@ -1,0 +1,9 @@
+id: growth_v1
+slot: growth
+kind: draft
+steps:
+  - read_historical_growth
+  - read_guidance
+  - compare_execution
+tools: []
+prompt: growth_v1.md

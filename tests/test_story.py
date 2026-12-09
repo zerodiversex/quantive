@@ -2,8 +2,8 @@ import json
 
 import httpx
 
-from quantive.models import ClassificationRow, CompanyScores, FilingResearch, ScorePart
-from quantive.story import STORY_MODEL, _prompt, anthropic_complete, write_story
+from quantive.models import ClassificationRow, CommitteeOutput, CompanyScores, FilingResearch, ScorePart
+from quantive.story import STORY_MODEL, StoryDraft, _prompt, anthropic_complete, strict_schema, write_story
 
 
 def _entech() -> ClassificationRow:
@@ -104,14 +104,33 @@ def test_request_uses_sonnet_without_upfront_thinking():
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     parsed = anthropic_complete("prompt", api_key="test-key", client=client)
-    assert parsed["headline"] == "H"
+    assert isinstance(parsed, StoryDraft)
+    assert parsed.headline == "H"
     body = seen["body"]
     assert body["model"] == "claude-sonnet-5-5"
     assert body["thinking"] == {"type": "between_tools"}
     assert body["output_config"]["effort"] == "medium"
     assert body["output_config"]["format"]["type"] == "json_schema"
+    assert body["output_config"]["format"]["schema"] == strict_schema(StoryDraft)
+    assert body["output_config"]["format"]["schema"] == {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["headline", "story", "split"],
+        "properties": {
+            "headline": {"type": "string"},
+            "story": {"type": "string"},
+            "split": {"type": "string"},
+        },
+    }
     assert "test-key" not in json.dumps(body)
     assert seen["key"] == "test-key"
+
+
+def test_committee_schema_lists_only_the_three_actions():
+    schema = strict_schema(CommitteeOutput)
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["action"]["enum"] == ["pass", "watch", "initiate"]
+    assert "category" not in schema["properties"]
 
 
 def test_the_story_prompt_is_not_given_the_company_record():

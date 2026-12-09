@@ -1568,6 +1568,7 @@ dependencies = [
     { name = "pandas" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyarrow" },
+    { name = "pyyaml" },
     { name = "yfinance" },
 ]
 
@@ -1583,6 +1584,7 @@ requires-dist = [
     { name = "pandas", specifier = ">=3.1.2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "pyarrow", specifier = ">=26.0.1" },
+    { name = "pyyaml", specifier = ">=6.0.4" },
     { name = "yfinance", specifier = ">=1.8.0" },
 ]
 

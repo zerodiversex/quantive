@@ -3,8 +3,8 @@ import { ReactNode } from "react";
 export function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
     <section id={`panel-${id}`} className="mt-6 scroll-mt-14 border-t border-rule pt-4">
-      <h2 className="text-[0.7rem] tracking-[0.16em] text-signal uppercase">
-        <span className="text-brass">&gt; </span>
+      <h2 className="text-[0.7rem] tracking-[0.16em] text-signal">
+        <span className="text-brass">$ </span>
         {title}
       </h2>
       <div className="mt-3 grid gap-4">{children}</div>

@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -81,6 +81,7 @@ class BusinessRead(BaseModel):
     risks: list[str] = Field(default_factory=list)
     claim_ids: list[str] = Field(default_factory=list)
     source: str = "record"
+    draft: str | None = None
 
 
 class GrowthRead(BaseModel):
@@ -90,6 +91,7 @@ class GrowthRead(BaseModel):
     execution: str
     claim_ids: list[str] = Field(default_factory=list)
     source: str = "record"
+    draft: str | None = None
 
 
 class ForensicRead(BaseModel):
@@ -101,6 +103,7 @@ class ForensicRead(BaseModel):
     claim_ids: list[str] = Field(default_factory=list)
     metric_keys: list[str] = Field(default_factory=list)
     source: str = "record"
+    draft: str | None = None
 
 
 class ReviewNote(BaseModel):
@@ -126,6 +129,8 @@ class ScreenLine(BaseModel):
     category: str | None = None
     valuation: float | None = None
     financials: float | None = None
+    pegy: float | None = None
+    pegy_band: str | None = None
 
 
 class Story(BaseModel):
@@ -137,6 +142,7 @@ class Story(BaseModel):
     story: str | None = None
     split: str | None = None
     note: str | None = None
+    draft: str | None = None
 
 
 class RecordState(str, Enum):
@@ -183,12 +189,41 @@ class BookLine(BaseModel):
     weight: float
     category: str | None = None
     action: str | None = None
+    note: str | None = None
 
 
 class BookRecord(BaseModel):
     status: str
     cash: float
     lines: list[BookLine] = Field(default_factory=list)
+
+
+class IndustryDecision(BaseModel):
+    """Statement shape and the Lynch metrics for this description. It does not carry a category."""
+
+    playbook: str
+    industry: str
+    sub_industry: str
+    end_market: str
+    basis: str
+    description_hash: str
+    metrics: list[str] = Field(default_factory=list)
+    source: str = "fallback"
+    conflict: str | None = None
+
+
+class StyleRead(BaseModel):
+    """The one strategy that ran. Other registered strategies are not written here."""
+
+    style: str
+    label: str
+    verdict: str | None = None
+    verdict_label: str | None = None
+    score: float | None = None
+    formula: str = ""
+    evidence: list[str] = Field(default_factory=list)
+    gaps: list[str] = Field(default_factory=list)
+    steps: list[str] = Field(default_factory=list)
 
 
 class AgentRun(BaseModel):
@@ -238,6 +273,9 @@ class ClassificationRow(BaseModel):
     material: bool = False
     sector: str | None = None
     country: str | None = None
+    industry_decision: IndustryDecision | None = None
+    active_style: str = "lynch"
+    styles: list[StyleRead] = Field(default_factory=list)
     agent_ids: list[AgentRun] = Field(default_factory=list)
 
 
@@ -300,14 +338,65 @@ class RedTeamOutput(BaseModel):
     """The challenge. It does not carry checks, a ratio, or a category."""
 
     material: bool
-    bear_note: str | None = None
+    bear_note: str
+
+
+# Sorted, so the wire enum matches the set the industry agent already sends.
+PlaybookName = Literal["bank", "operating", "other_financial"]
+EndMarketName = Literal["cyclical", "mixed", "stable"]
+MetricName = Literal[
+    "eps_cagr_3y",
+    "revenue_cagr_3y",
+    "dividend_yield",
+    "payout_ratio",
+    "trailing_pe",
+    "roic",
+    "operating_margin",
+    "fcf_to_ebitda",
+    "inventory_days",
+    "earnings_cv",
+    "net_debt_to_ebitda",
+    "debt_to_equity",
+    "price_to_book",
+    "net_cash_to_market_cap",
+    "cet1",
+    "tangible_equity",
+    "bad_loan_ratio",
+    "cost_of_risk",
+    "take_rate",
+]
+CommitteeAction = Literal["pass", "watch", "initiate"]
+KillCriterion = Literal[
+    "debt_increase",
+    "dividend_uncovered",
+    "quality_drop",
+    "pegy_leaves_attractive",
+    "review_flag",
+    "share_count_increase",
+]
+ConvictionLevel = Literal["low", "medium", "high"]
+
+PLAYBOOK_NAMES = get_args(PlaybookName)
+END_MARKET_NAMES = get_args(EndMarketName)
+METRIC_MENU = get_args(MetricName)
+KILL_MENU = get_args(KillCriterion)
+CONVICTION_LEVELS = get_args(ConvictionLevel)
+
+
+class IndustryOutput(BaseModel):
+    playbook: PlaybookName
+    industry: str
+    sub_industry: str
+    end_market: EndMarketName
+    basis: str
+    metrics: list[MetricName] = Field(default_factory=list)
 
 
 class CommitteeOutput(BaseModel):
-    action: str
+    action: CommitteeAction
     thesis: str = ""
-    kill_criteria: list[str] = Field(default_factory=list)
-    conviction: str | None = None
+    kill_criteria: list[KillCriterion] = Field(default_factory=list)
+    conviction: ConvictionLevel
 
 
 class ParseTickersInput(BaseModel):

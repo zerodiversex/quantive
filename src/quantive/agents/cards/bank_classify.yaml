@@ -1,0 +1,13 @@
+id: bank_v1
+slot: classify
+kind: engine
+runner: bank_classify
+steps:
+  - history_length
+  - note_statement_model
+  - turnaround
+  - fast_grower
+  - stalwart
+  - slow_grower
+  - write_the_label
+tools: []

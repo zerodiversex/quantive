@@ -1,0 +1,9 @@
+id: bank_v1
+slot: valuation
+kind: engine
+runner: bank_valuation
+steps:
+  - read_tangible_book
+  - read_capital
+  - write_the_score
+tools: []
