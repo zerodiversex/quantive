@@ -1,6 +1,6 @@
 from quantive.data.statements import RawFinancials
 from quantive.features import FeatureSnapshot
-from quantive.rules import growth_rate_for_pegy, industry_class
+from quantive.rules import industry_class
 
 
 def build_features(raw: RawFinancials, eur_per_unit: float | None) -> FeatureSnapshot:
@@ -66,7 +66,7 @@ def build_features(raw: RawFinancials, eur_per_unit: float | None) -> FeatureSna
         revenue_cagr_5y=_cagr(revenue, years=5),
         eps_growth_latest=eps_growth_latest,
         revenue_growth_latest=_yoy(revenue),
-        growth_rate_used=growth_rate_for_pegy(eps_cagr_3y, revenue_cagr_3y, eps_growth_latest),
+        growth_rate_used=eps_cagr_3y,
         industry_class=industry_class(raw.industry),
         price=_price(raw, eps),
         eps_latest=eps[0] if eps else None,

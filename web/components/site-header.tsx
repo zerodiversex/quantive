@@ -5,7 +5,7 @@ export function SiteHeader({
   page = "classify",
 }: {
   runId?: string | null;
-  page?: "classify" | "flow" | "strategies";
+  page?: "classify" | "flow" | "strategies" | "sources";
 }) {
   const cwd = page === "classify" ? "~" : `~/${page}`;
   return (
@@ -20,6 +20,7 @@ export function SiteHeader({
       <nav className="mt-2 flex flex-wrap gap-x-4 text-xs">
         <PromptLink href="/" active={page === "classify"} label="classify" />
         <PromptLink href="/strategies" active={page === "strategies"} label="strategies" />
+        <PromptLink href="/sources" active={page === "sources"} label="sources" />
         <PromptLink href="/flow" active={page === "flow"} label="flow" />
       </nav>
     </header>

@@ -2,7 +2,6 @@
   "classify": {
     "default": "lynch_v1",
     "operating": "lynch_v1",
-    "bank": "bank_v1",
     "other_financial": "lynch_v1"
   },
   "valuation": {

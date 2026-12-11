@@ -70,6 +70,33 @@ export type StrategyInfo = {
   slots: StrategySlot[];
 };
 
+export type SourceInfo = {
+  id: string;
+  label: string;
+  current_only: boolean;
+  note: string;
+  credential: "none" | "api_key" | "user_agent" | "connector";
+};
+
+export async function fetchSources(): Promise<SourceInfo[]> {
+  const response = await fetch(`${API}/sources`);
+  const body = await readJson(response);
+  if (!response.ok) throw new Error(detail(body, "The source list did not load."));
+  if (!Array.isArray(body)) throw new Error("The source list did not load.");
+  return body.flatMap((item) => {
+    if (!isRecord(item) || typeof item.id !== "string" || typeof item.label !== "string") return [];
+    return [
+      {
+        id: item.id,
+        label: item.label,
+        current_only: item.current_only === true,
+        note: typeof item.note === "string" ? item.note : "",
+        credential: credentialOf(item.credential),
+      },
+    ];
+  });
+}
+
 export async function fetchStyles(): Promise<StrategyInfo[]> {
   const response = await fetch(`${API}/styles`);
   const body = await readJson(response);
@@ -89,37 +116,101 @@ export async function fetchStyles(): Promise<StrategyInfo[]> {
   });
 }
 
-export async function classifyTickers(tickers: string[], style: string): Promise<ClassifyResult> {
+export async function classifyTickers(
+  tickers: string[],
+  style: string,
+  source = "yahoo",
+  sourceKey = "",
+): Promise<ClassifyResult> {
   const response = await fetch(`${API}/classify`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tickers, style }),
+    body: JSON.stringify({ tickers, style, source, source_key: sourceKey }),
   });
   const body = await readJson(response);
   if (!response.ok) throw new Error(detail(body, "Classification failed."));
   return parseResult(body);
 }
 
-export async function startClassification(tickers: string[], style: string): Promise<string> {
+export async function startClassification(
+  tickers: string[],
+  style: string,
+  source: string,
+  sourceKey = "",
+): Promise<string> {
   const response = await fetch(`${API}/classify/start`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ tickers, style }),
+    body: JSON.stringify({ tickers, style, source, source_key: sourceKey }),
   });
   const body = await readJson(response);
   if (!response.ok) throw new Error(detail(body, "Classification failed."));
   return startedId(body);
 }
 
-export async function startOne(ticker: string, style: string): Promise<string> {
+export type Listing = {
+  symbol: string;
+  name: string;
+  exchange: string;
+};
+
+export type LookupGroup = {
+  input: string;
+  status: "exact" | "choose" | "none";
+  candidates: Listing[];
+};
+
+export async function lookupListings(text: string): Promise<LookupGroup[]> {
+  const response = await fetch(`${API}/lookup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  const body = await readJson(response);
+  if (!response.ok) throw new Error(detail(body, "The listing search did not load."));
+  if (!isRecord(body) || !Array.isArray(body.groups)) {
+    throw new Error("The listing search did not load.");
+  }
+  return body.groups.map(parseLookupGroup);
+}
+
+export async function startOne(ticker: string, style: string, source: string, sourceKey = ""): Promise<string> {
   const response = await fetch(`${API}/classify/one`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ticker, style }),
+    body: JSON.stringify({ ticker, style, source, source_key: sourceKey }),
   });
   const body = await readJson(response);
   if (!response.ok) throw new Error(detail(body, "Classification failed."));
   return startedId(body);
+}
+
+function parseLookupGroup(value: unknown): LookupGroup {
+  if (
+    !isRecord(value) ||
+    typeof value.input !== "string" ||
+    (value.status !== "exact" && value.status !== "choose" && value.status !== "none") ||
+    !Array.isArray(value.candidates)
+  ) {
+    throw new Error("The listing search did not load.");
+  }
+  return {
+    input: value.input,
+    status: value.status,
+    candidates: value.candidates.map(parseListing),
+  };
+}
+
+function parseListing(value: unknown): Listing {
+  if (
+    !isRecord(value) ||
+    typeof value.symbol !== "string" ||
+    typeof value.name !== "string" ||
+    typeof value.exchange !== "string"
+  ) {
+    throw new Error("The listing search did not load.");
+  }
+  return { symbol: value.symbol, name: value.name, exchange: value.exchange };
 }
 
 function startedId(body: unknown): string {
@@ -247,6 +338,11 @@ function strategyPrompt(value: unknown): StrategyPrompt | null {
     base: typeof value.base === "string" ? value.base : "",
     rewrite: typeof value.rewrite === "string" ? value.rewrite : "",
   };
+}
+
+function credentialOf(value: unknown): SourceInfo["credential"] {
+  if (value === "api_key" || value === "user_agent" || value === "connector") return value;
+  return "none";
 }
 
 function strings(value: unknown): string[] {

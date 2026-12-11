@@ -6,9 +6,9 @@ from quantive.assemble import build_features
 from quantive.classify import classify
 from quantive.data.statements import RawFinancials
 from quantive.features import FeatureSnapshot
-from quantive.filings import EsefReader, FilingMissing, FilingText
+from quantive.filings import EsefReader, FilingMissing, FilingText, html_to_text
 from quantive.models import ClassificationRow
-from quantive.research import attach_filing
+from quantive.research import PACK_LIMIT, attach_filing, pack_filing
 from quantive.score import FILING_REJECTED, quality_from_observations, score_row
 
 
@@ -196,6 +196,49 @@ def test_a_settled_row_is_read_and_the_category_stays():
     assert row.scores.quality.score == 6
     assert row.business.sells == "sells only paint"
     assert row.growth.guidance == "No management target was accepted from the filing."
+
+
+def test_the_filing_prompt_sends_the_matching_sections():
+    text = (
+        "# Business\n"
+        "The company sells only paint.\n\n"
+        "# Share options\n"
+        "The board granted options to employees under a long incentive plan.\n"
+    )
+    row = _ready("stalwart", "high", ticker="OR.PA", name="L'Oreal")
+
+    def examiner(prompt):
+        assert "<document>" in prompt
+        assert "sells only paint" in prompt
+        assert "granted options" not in prompt
+        return {
+            "observations": [
+                {"kind": "single_business", "quote": "sells only paint"},
+                {"kind": "one_off", "quote": "The board granted options to employees"},
+                {"kind": "single_business", "quote": "sells semiconductors"},
+            ]
+        }
+
+    attach_filing(row, lambda item: FilingText(text=text, period_end="2024-12-31", entity="L'Oreal"), examiner=examiner)
+    quotes = [item.quote for item in row.research.quotes]
+    assert "sells only paint" in quotes
+    assert "The board granted options to employees" in quotes
+    assert "sells semiconductors" not in quotes
+
+
+def test_html_to_text_keeps_a_heading_on_its_own_line():
+    raw = "<h1>Business</h1><p>The company sells only paint.</p><h2>Share <span>options</span></h2><p>Granted.</p>"
+    text = html_to_text(raw)
+    assert text == "# Business\nThe company sells only paint.\n# Share options\nGranted."
+
+
+def test_a_long_filing_without_headings_keeps_the_matching_passage():
+    filler = "Table row " * 3000
+    text = filler + " There is substantial doubt about going concern. " + ("x" * 2000) + "ENDMARKER"
+    packed = pack_filing(text, ["going_concern"])
+    assert "going concern" in packed
+    assert "ENDMARKER" not in packed
+    assert len(packed) <= PACK_LIMIT
 
 
 def test_an_unclassified_filing_sets_quality_and_keeps_the_category():

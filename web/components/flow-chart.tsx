@@ -14,7 +14,8 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 
-import { FLOW, FLOW_ASIDE, FlowSlot, FlowStep, SlotKind } from "../lib/flow";
+import { FLOW_ASIDE, FlowSlot, FlowStep, SlotKind, withPluggedSource } from "../lib/flow";
+import { readSource } from "../lib/source";
 
 const STEP_W = 210;
 const STEP_H = 78;
@@ -34,12 +35,15 @@ export function FlowChart() {
   const [ready, setReady] = useState(false);
   const [zoom, setZoom] = useState(0.45);
   const [selected, setSelected] = useState("step:research");
-  const graph = useMemo(() => buildGraph(selected), [selected]);
-  const detail = detailFor(selected);
+  const [sourceLabel, setSourceLabel] = useState("Yahoo");
+  const steps = useMemo(() => withPluggedSource(sourceLabel), [sourceLabel]);
+  const graph = useMemo(() => buildGraph(selected, steps), [selected, steps]);
+  const detail = detailFor(selected, steps);
 
   useEffect(() => {
     const wide = window.matchMedia("(min-width: 40rem)").matches;
     setZoom(wide ? 0.82 : 0.45);
+    setSourceLabel(readSource().label);
     setReady(true);
   }, []);
 
@@ -71,7 +75,7 @@ export function FlowChart() {
   );
 }
 
-function buildGraph(selected: string): { nodes: FlowNode[]; edges: BuiltInEdge[] } {
+function buildGraph(selected: string, steps: FlowStep[]): { nodes: FlowNode[]; edges: BuiltInEdge[] } {
   const nodes: FlowNode[] = [
     {
       id: "start",
@@ -87,7 +91,7 @@ function buildGraph(selected: string): { nodes: FlowNode[]; edges: BuiltInEdge[]
   let x = 72 + GAP_X;
   let previous = "start";
 
-  FLOW.forEach((step, index) => {
+  steps.forEach((step, index) => {
     const id = `step:${step.id}`;
     nodes.push({
       id,
@@ -263,15 +267,18 @@ function Example({ text }: { text: string }) {
   );
 }
 
-function detailFor(selected: string): { title: string; summary: string; example: string; slots: FlowSlot[] } {
+function detailFor(
+  selected: string,
+  steps: FlowStep[],
+): { title: string; summary: string; example: string; slots: FlowSlot[] } {
   if (selected.startsWith("slot:")) {
     const [, stepId, slotId] = selected.split(":");
-    const step = FLOW.find((item) => item.id === stepId);
+    const step = steps.find((item) => item.id === stepId);
     const slot = step?.slots.find((item) => item.id === slotId);
     if (step && slot) return { title: slot.title, summary: slot.note, example: slot.example, slots: [] };
   }
   const stepId = selected.replace("step:", "");
-  const step = FLOW.find((item) => item.id === stepId);
+  const step = steps.find((item) => item.id === stepId);
   if (!step) {
     return {
       title: selected === "end" ? "End" : "Start",

@@ -19,8 +19,11 @@ export function Classifier() {
       <TickerForm
         tickers={state.tickers}
         history={state.history}
+        choosing={state.choosing}
         busy={state.busy}
+        progress={state.progress}
         strategy={state.strategy.label}
+        source={state.source.label}
         onChange={state.setTickers}
         onClassify={() => void state.classify()}
         onSample={() => void state.loadSample()}

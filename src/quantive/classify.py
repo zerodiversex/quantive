@@ -13,7 +13,6 @@ from quantive.rules import (
     NO_LONGER_SMALL_EUR,
     STALWART_MIN_MARKET_CAP_EUR,
     category_growth,
-    growth_rate_for_pegy,
     industry_class,
     peg_ratio,
     pegy_band,
@@ -77,7 +76,7 @@ class _Work:
             if flag in self.flags:
                 confidence = _drop(confidence, True)
         inputs = self.snapshot.public_inputs()
-        inputs["growth_rate_used"] = self.pegy_growth
+        inputs["growth_rate_used"] = self.snapshot.eps_cagr_3y
         inputs["industry_class"] = industry_class(self.snapshot.industry)
         return Classification(
             ticker=self.snapshot.ticker,
@@ -111,15 +110,10 @@ def classify(snapshot: FeatureSnapshot, steps: tuple[str, ...] | list[str] | Non
 def _prepare(snapshot: FeatureSnapshot) -> _Work:
     flags: list[str] = []
     trace: list[str] = []
-    pegy_growth = growth_rate_for_pegy(
-        snapshot.eps_cagr_3y,
-        snapshot.revenue_cagr_3y,
-        snapshot.eps_growth_latest,
-    )
     growth = category_growth(snapshot.eps_cagr_3y, snapshot.eps_growth_latest)
     earnings_are_positive = snapshot.eps_latest is not None and snapshot.eps_latest > 0
     peg = peg_ratio(snapshot.trailing_pe, snapshot.eps_cagr_3y)
-    pegy = pegy_ratio(snapshot.trailing_pe, pegy_growth, snapshot.dividend_yield) if earnings_are_positive else None
+    pegy = pegy_ratio(snapshot.trailing_pe, snapshot.eps_cagr_3y, snapshot.dividend_yield) if earnings_are_positive else None
     band = pegy_band(pegy)
     earnings_unconfirmed = (
         snapshot.playbook != "bank"
@@ -127,29 +121,20 @@ def _prepare(snapshot: FeatureSnapshot) -> _Work:
         and growth is not None
         and growth >= FAST_MIN
     )
-    if snapshot.playbook == "bank" or earnings_unconfirmed:
+    if earnings_unconfirmed:
         band = None
     if snapshot.eps_cagr_3y is not None:
         trace.append(f"Trailing three-year earnings growth is {snapshot.eps_cagr_3y:.1%}.")
-    if pegy_growth is not None and snapshot.eps_cagr_3y is not None and abs(pegy_growth - snapshot.eps_cagr_3y) > 1e-12:
-        trace.append(
-            f"PEGY uses {pegy_growth:.1%}, the lower of earnings growth, revenue growth, "
-            "and a latest-year slowdown."
-        )
-    if pegy is not None and snapshot.playbook == "bank":
-        trace.append(
-            f"PEGY {pegy:.2f} is on the record. It is not the buy test for a bank."
-        )
-    elif pegy is not None and earnings_unconfirmed:
+    if pegy is not None and earnings_unconfirmed:
         trace.append(
             f"PEGY {pegy:.2f} is on the record. Revenue does not confirm the earnings growth, so it is not a buy band."
         )
     elif pegy is not None and band is not None:
         trace.append(
             f"PEGY {pegy:.2f} is {band}. "
-            "That is P/E divided by the growth rate plus the dividend yield."
+            "That is P/E divided by earnings growth plus the dividend yield."
         )
-    elif pegy_growth is not None and pegy_growth <= 0:
+    elif snapshot.eps_cagr_3y is not None and snapshot.eps_cagr_3y <= 0:
         trace.append("PEGY is blank because growth plus yield is not positive.")
     elif snapshot.eps_latest is not None and snapshot.eps_latest <= 0:
         trace.append("PEGY is blank because the latest earnings are not positive.")
@@ -161,7 +146,7 @@ def _prepare(snapshot: FeatureSnapshot) -> _Work:
         pegy=pegy,
         band=band,
         growth=growth,
-        pegy_growth=pegy_growth,
+        pegy_growth=snapshot.eps_cagr_3y,
     )
 
 
@@ -183,16 +168,10 @@ def _note_statement_model(work: _Work) -> Classification | None:
     model = statement_model(snapshot.industry)
     if playbook == "bank" or (not playbook and model == "financial"):
         work.flags.append("financial")
-        if playbook == "bank":
-            work.trace.append(
-                "Bank steps use earnings growth. Price to book is not an asset-play test. "
-                "Capital and bad loans are read from the filing when a quote is accepted."
-            )
-        else:
-            work.trace.append(
-                "Industrial growth bands and PEGY are applied. "
-                "Capital and bad loans are not in the snapshot."
-            )
+        work.trace.append(
+            "The six labels still apply. Price to book is not an asset-play test. "
+            "Capital and bad loans are read from the filing when a quote is accepted."
+        )
     elif playbook == "other_financial":
         work.flags.append("other_financial")
         work.trace.append(
@@ -376,6 +355,19 @@ def _slow_grower(work: _Work) -> Classification | None:
 
 
 def _write_the_label(work: _Work) -> Classification:
+    if "unconfirmed_earnings" in work.flags and _swings_with_the_cycle(work):
+        work.band = None
+        work.trace.append(
+            "The earnings jump was not confirmed by revenue. "
+            "The business swings with the cycle, so the label is cyclical. "
+            "The jump is a trait, not the label."
+        )
+        if work.pegy is not None:
+            work.trace.append(
+                f"PEGY {work.pegy:.2f} is on the record. A recovery makes it look cheap, so it is not the buy band."
+            )
+        _cyclical_flags(work)
+        return work.finish(Category.cyclical, "medium")
     if "unconfirmed_earnings" in work.flags:
         work.trace.append(
             "Unclassified. The earnings jump was not confirmed by revenue, "
@@ -413,16 +405,6 @@ CLASSIFY_STEPS = (
     "write_the_label",
 )
 
-BANK_STEPS = (
-    "history_length",
-    "note_statement_model",
-    "turnaround",
-    "fast_grower",
-    "stalwart",
-    "slow_grower",
-    "write_the_label",
-)
-
 PAYMENTS_STEPS = (
     "history_length",
     "note_statement_model",
@@ -433,11 +415,6 @@ PAYMENTS_STEPS = (
     "slow_grower",
     "write_the_label",
 )
-
-
-def bank_classify(snapshot: FeatureSnapshot, steps: tuple[str, ...] | list[str] | None = None) -> Classification:
-    snapshot.playbook = snapshot.playbook or "bank"
-    return classify(snapshot, steps=steps or BANK_STEPS)
 
 
 def payments_classify(snapshot: FeatureSnapshot, steps: tuple[str, ...] | list[str] | None = None) -> Classification:
@@ -519,6 +496,16 @@ def _dividend_uncovered(snapshot: FeatureSnapshot) -> bool:
     if snapshot.eps_latest is not None and snapshot.eps_latest <= 0:
         return True
     return snapshot.payout_ratio is not None and snapshot.payout_ratio > 1
+
+
+def _swings_with_the_cycle(work: _Work) -> bool:
+    """A credit cycle or a volatile end market. The earnings jump is then the upswing."""
+    snapshot = work.snapshot
+    if snapshot.playbook == "bank" or industry_class(snapshot.industry) == "financial":
+        return True
+    if _end_market(snapshot) in {"cyclical", "mixed"}:
+        return True
+    return snapshot.earnings_cv is not None and snapshot.earnings_cv >= EARNINGS_CV_HIGH
 
 
 def _is_turnaround(snapshot: FeatureSnapshot) -> bool:

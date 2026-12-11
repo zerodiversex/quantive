@@ -8,13 +8,14 @@ from typing import NoReturn
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from quantive.data.cache import JsonCache
 from quantive.data.fx import FxRates
 from quantive.data.provider import AsOfNotSupported
-from quantive.data.yahoo import YahooProvider
+from quantive.data.sources import SOURCES
 from quantive.company import load_company
 from quantive.dossier import read_record, write_record
 from quantive.events import UnknownEvent, apply_event, chain_for
+from quantive import lookup as listings
+from quantive.lookup import lookup_line
 from quantive.models import ClassificationRow, RunRecord, StepStatus, ToolDescription
 from quantive.pipeline import finish_classification, open_classification, parse_tickers, run_classification
 from quantive.tools import tool_catalog
@@ -27,12 +28,16 @@ class ClassifyRequest(BaseModel):
     tickers: list[str] = Field(default_factory=list)
     depth: str = "dossier"
     style: str = "lynch"
+    source: str = "yahoo"
+    source_key: str = ""
 
 
 class OneRequest(BaseModel):
     ticker: str
     depth: str = "dossier"
     style: str = "lynch"
+    source: str = "yahoo"
+    source_key: str = ""
 
 
 class StartedRun(BaseModel):
@@ -42,6 +47,26 @@ class StartedRun(BaseModel):
 class EventRequest(BaseModel):
     ticker: str
     event: str
+
+
+class LookupRequest(BaseModel):
+    text: str = ""
+
+
+class LookupCandidate(BaseModel):
+    symbol: str
+    name: str
+    exchange: str
+
+
+class LookupGroup(BaseModel):
+    input: str
+    status: str
+    candidates: list[LookupCandidate]
+
+
+class LookupResponse(BaseModel):
+    groups: list[LookupGroup]
 
 
 def bind(app: FastAPI, handler: Callable) -> Callable:
@@ -72,6 +97,47 @@ def database() -> dict[str, str | bool]:
 
 def sample() -> dict[str, list[str]]:
     return {"tickers": list(SAMPLE_TICKERS)}
+
+
+def lookup(app: FastAPI, body: LookupRequest) -> LookupResponse:
+    """Search listings for a typed line. This does not open a run."""
+    try:
+        groups = lookup_line(body.text, **_cached_lookup(app))
+    except ValueError as exc:
+        raise_client_error(exc)
+    return LookupResponse(
+        groups=[
+            LookupGroup(
+                input=group.input,
+                status=group.status,
+                candidates=[
+                    LookupCandidate(symbol=item.symbol, name=item.name, exchange=item.exchange)
+                    for item in group.candidates
+                ],
+            )
+            for group in groups
+        ]
+    )
+
+
+def _cached_lookup(app: FastAPI) -> dict:
+    args = _lookup_args(app)
+    cache = listings.ListingCache(
+        app.state.output_dir / "cache" / "listings",
+        output_dir=app.state.output_dir,
+    )
+    args["searcher"] = cache.searches(args.get("searcher") or listings.yahoo_search)
+    args["quoter"] = cache.quotes(args.get("quoter") or listings.quote_symbol)
+    return args
+
+
+def _lookup_args(app: FastAPI) -> dict:
+    args = {}
+    for name in ("searcher", "quoter", "rewriter"):
+        value = getattr(app.state, name, None)
+        if value is not None:
+            args[name] = value
+    return args
 
 
 def styles() -> list[dict]:
@@ -121,6 +187,19 @@ def _slot_view(registry, style, slot: str) -> dict:
     }
 
 
+def source_catalog() -> list[dict]:
+    return [
+        {
+            "id": card.id,
+            "label": card.label,
+            "current_only": card.current_only,
+            "note": card.note,
+            "credential": card.credential,
+        }
+        for card in SOURCES.cards()
+    ]
+
+
 def tools() -> list[ToolDescription]:
     return tool_catalog()
 
@@ -154,7 +233,16 @@ def start_one(app: FastAPI, body: OneRequest) -> StartedRun:
             status_code=400,
             detail="Provide one ticker. Post a list to /classify, or call this route once per name.",
         )
-    return start_run(app, ClassifyRequest(tickers=found, depth=body.depth, style=body.style))
+    return start_run(
+        app,
+        ClassifyRequest(
+            tickers=found,
+            depth=body.depth,
+            style=body.style,
+            source=body.source,
+            source_key=body.source_key,
+        ),
+    )
 
 
 def start_run(app: FastAPI, body: ClassifyRequest) -> StartedRun:
@@ -204,7 +292,7 @@ def classification_args(app: FastAPI, body: ClassifyRequest) -> dict:
     """The inputs both classify routes pass into the walk."""
     return {
         "tickers": tickers(body),
-        "provider": provider(app),
+        "provider": app.state.provider,
         "fx": fx(app),
         "output_dir": app.state.output_dir,
         "narrator": app.state.narrator,
@@ -213,6 +301,8 @@ def classification_args(app: FastAPI, body: ClassifyRequest) -> dict:
         "news": app.state.news,
         "depth": body.depth,
         "style": body.style,
+        "source": body.source,
+        "source_key": body.source_key,
     }
 
 
@@ -247,13 +337,6 @@ def walk(run, ctx) -> None:
                 todo.detail = str(exc)
                 break
         run.save()
-
-
-def provider(app: FastAPI):
-    if app.state.provider is not None:
-        return app.state.provider
-    cache = JsonCache(app.state.output_dir / "cache")
-    return YahooProvider(cache=cache)
 
 
 def fx(app: FastAPI):

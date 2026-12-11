@@ -13,7 +13,7 @@ HOT_GROWTH = 0.25
 FAST_MIN_REVENUE_GROWTH = 0.10
 SHARP_GROWTH_RATIO = 2.0
 
-# Latest-year growth this far below the three-year rate cuts the rate PEGY and the label use.
+# Latest-year growth this far below the three-year rate cuts the growth the label uses.
 SLOWDOWN_GAP = 0.10
 
 # Today's European scale, in euros. His "multibillion" examples are not 1989 dollars.
@@ -168,31 +168,16 @@ def category_growth(eps_cagr: float | None, eps_growth_latest: float | None) -> 
     return eps_cagr
 
 
-def growth_rate_for_pegy(
-    eps_cagr: float | None,
-    revenue_cagr: float | None,
-    eps_growth_latest: float | None,
-) -> float | None:
-    """The single growth rate passed into pegy_ratio. The formula itself does not change."""
-    if eps_cagr is None:
-        return None
-    rate = eps_cagr
-    if revenue_cagr is not None:
-        rate = min(rate, revenue_cagr)
-    if eps_growth_latest is not None and rate - eps_growth_latest >= SLOWDOWN_GAP:
-        rate = min(rate, eps_growth_latest)
-    return rate
-
-
 def pegy_ratio(
     trailing_pe: float | None,
     eps_cagr: float | None,
     dividend_yield: float | None,
 ) -> float | None:
-    """P/E divided by growth percent plus yield percent.
+    """P/E divided by earnings-growth percent plus yield percent.
 
-    Lynch divided growth-plus-yield by the P/E. Screens invert that, and call
-    the result PEGY. A PEGY of 0.5 is his "2 or better".
+    The growth term is the earnings rate, the same one PEG uses. Revenue does
+    not replace it. Lynch divided growth-plus-yield by the P/E. Screens invert
+    that, and call the result PEGY. A PEGY of 0.5 is his "2 or better".
     """
     if trailing_pe is None or trailing_pe <= 0 or eps_cagr is None:
         return None

@@ -8,8 +8,16 @@ CACHE_SCHEMA = 2
 
 
 class JsonCache:
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        kind: str | None = None,
+        output_dir: Path | None = None,
+    ) -> None:
         self.root = root
+        self.kind = kind
+        self.output_dir = output_dir
 
     def load(self, ticker: str, day: date) -> RawFinancials | None:
         path = self._path(ticker, day)
@@ -26,6 +34,10 @@ class JsonCache:
         payload = raw.to_dict()
         payload["schema"] = CACHE_SCHEMA
         path.write_text(json.dumps(payload), encoding="utf-8")
+        if self.kind and self.output_dir is not None:
+            from quantive.db import copy_saved
+
+            copy_saved(self.kind, f"{ticker}:{day.isoformat()}", path, payload, self.output_dir)
 
     def _path(self, ticker: str, day: date) -> Path:
         safe = ticker.replace("/", "_").replace("\\", "_")

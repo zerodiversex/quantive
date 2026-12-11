@@ -282,11 +282,10 @@ def _valuation_key(key: str) -> bool:
 
 
 def _engine_steps(runner: str) -> frozenset[str] | None:
-    from quantive.classify import BANK_STEPS, CLASSIFY_STEPS, PAYMENTS_STEPS
+    from quantive.classify import CLASSIFY_STEPS, PAYMENTS_STEPS
 
     tables = {
         "lynch_classify": CLASSIFY_STEPS,
-        "bank_classify": BANK_STEPS,
         "payments_classify": PAYMENTS_STEPS,
         "lynch_valuation": ("read_the_category", "write_the_score"),
         "bank_valuation": ("read_tangible_book", "read_capital", "write_the_score"),

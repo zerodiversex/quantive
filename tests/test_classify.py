@@ -1,4 +1,4 @@
-from quantive.classify import bank_classify, classify
+from quantive.classify import classify
 from quantive.features import FeatureSnapshot
 
 
@@ -233,8 +233,8 @@ def test_bank_with_stalwart_growth_is_labeled_from_the_numbers():
     assert any("Capital and bad loans" in line for line in result.trace)
 
 
-def test_a_bank_with_unconfirmed_earnings_is_not_a_fast_grower():
-    result = bank_classify(
+def test_a_bank_with_unconfirmed_earnings_is_cyclical():
+    result = classify(
         snapshot(
             playbook="bank",
             industry="Banks",
@@ -246,20 +246,21 @@ def test_a_bank_with_unconfirmed_earnings_is_not_a_fast_grower():
             eps_latest=7.0,
         )
     )
-    assert result.category.value == "unclassified"
+    assert result.category.value == "cyclical"
     assert result.confidence == "low"
     assert "unconfirmed_earnings" in result.flags
     assert "hot_growth" in result.flags
     assert "no_longer_small" in result.flags
+    assert "looks_like_fast_grower" in result.flags
     assert result.pegy is not None
     assert result.pegy_band is None
     assert any("not labeled a fast grower" in line for line in result.trace)
-    assert any("not the buy test for a bank" in line for line in result.trace)
-    assert any("not a fast grower, a stalwart, or a slow grower" in line for line in result.trace)
+    assert any("label is cyclical" in line for line in result.trace)
+    assert any("not the buy band" in line for line in result.trace)
 
 
 def test_a_bank_whose_revenue_confirms_can_still_be_a_fast_grower():
-    result = bank_classify(
+    result = classify(
         snapshot(
             playbook="bank",
             eps_cagr_3y=0.25,
@@ -270,7 +271,7 @@ def test_a_bank_whose_revenue_confirms_can_still_be_a_fast_grower():
     )
     assert result.category.value == "fast_grower"
     assert result.pegy is not None
-    assert result.pegy_band is None
+    assert result.pegy_band == "fair"
 
 
 def test_a_reit_and_a_holding_company_use_the_growth_numbers():
@@ -296,7 +297,11 @@ def test_earnings_that_diverge_from_revenue_are_not_a_fast_grower():
     assert result.confidence == "low"
     assert "unconfirmed_earnings" in result.flags
     assert "earnings_revenue_diverge" in result.flags
-    assert result.pegy_band == "poor"
+    assert result.peg is not None
+    assert abs(result.peg - (18 / 30)) < 1e-9
+    assert result.pegy is not None
+    assert abs(result.pegy - (18 / 30)) < 1e-9
+    assert result.pegy_band == "okay"
 
 
 def test_missing_revenue_does_not_make_an_operating_company_a_fast_grower():
@@ -331,7 +336,7 @@ def test_small_moderate_grower_stays_a_stalwart_below_the_size_floor():
     assert "moderate_growth_small" in result.flags
 
 
-def test_a_lower_revenue_rate_is_what_pegy_uses():
+def test_pegy_uses_earnings_growth_when_revenue_is_lower():
     result = classify(
         snapshot(
             eps_cagr_3y=0.12,
@@ -342,9 +347,11 @@ def test_a_lower_revenue_rate_is_what_pegy_uses():
         )
     )
     assert result.category.value == "stalwart"
+    assert result.peg is not None
+    assert abs(result.peg - (10 / 12)) < 1e-9
     assert result.pegy is not None
-    assert abs(result.pegy - (10 / 11)) < 1e-9
-    assert any("PEGY uses 8.0%" in line for line in result.trace)
+    assert abs(result.pegy - (10 / 15)) < 1e-9
+    assert result.inputs["growth_rate_used"] == 0.12
 
 
 def test_unknown_industry_with_volatile_earnings_is_cyclical():

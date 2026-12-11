@@ -1,9 +1,7 @@
 import argparse
 from pathlib import Path
 
-from quantive.data.cache import JsonCache
 from quantive.data.fx import FxRates
-from quantive.data.yahoo import YahooProvider
 from quantive.pipeline import run_classification
 from quantive.universe import SAMPLE_TICKERS
 
@@ -21,20 +19,26 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", default="data", help="Directory for the label table")
     parser.add_argument("--screen", action="store_true", help="Classify and score only. Skip model drafts.")
     parser.add_argument("--style", default="lynch", help="Active style: lynch, canslim, or minervini")
+    parser.add_argument("--source", default="yahoo", help="Statement source. The default is Yahoo.")
+    parser.add_argument("--source-key", default="", help="API key or connector address for the plugged source.")
     args = parser.parse_args(argv)
     tickers = list(SAMPLE_TICKERS) if args.sample else list(args.tickers)
     if not tickers:
         parser.error("Pass tickers, or use --sample.")
+    from quantive.db import sync_catalog
+
+    sync_catalog()
     output_dir = Path(args.out)
-    provider = YahooProvider(cache=JsonCache(output_dir / "cache"))
     fx = FxRates(output_dir / "cache" / "fx")
     run = run_classification(
         tickers,
-        provider,
+        None,
         fx,
         output_dir,
         depth="screen" if args.screen else "dossier",
         style=args.style,
+        source=args.source,
+        source_key=args.source_key,
     )
     print(f"run {run.id}")
     for todo in run.todos:

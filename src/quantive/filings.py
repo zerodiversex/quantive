@@ -258,10 +258,20 @@ class EsefReader:
 
 
 def html_to_text(raw: str) -> str:
+    """Plain text. A heading stays on its own line so the report can be split later."""
     without = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1>", " ", raw)
+    without = re.sub(r"(?is)<h[1-6]\b[^>]*>(.*?)</h[1-6]>", _heading_line, without)
     without = re.sub(r"(?s)<[^>]+>", " ", without)
-    flat = " ".join(html.unescape(without).split())
+    lines = [" ".join(html.unescape(line).split()) for line in without.splitlines()]
+    flat = "\n".join(line for line in lines if line)
     return flat[:TEXT_LIMIT]
+
+
+def _heading_line(match: re.Match) -> str:
+    title = " ".join(html.unescape(re.sub(r"(?s)<[^>]+>", " ", match.group(1))).split())
+    if not title:
+        return " "
+    return f"\n\n# {title}\n\n"
 
 
 def _entity_filings(payload: dict, token: str, country: str, today: date) -> tuple[str, list[dict]]:

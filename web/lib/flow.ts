@@ -30,19 +30,30 @@ export const FLOW: FlowStep[] = [
     id: "resolve",
     title: "Resolve the ticker list",
     state: "resolved",
-    summary: "Parse the tickers for this run. An empty list stops here.",
+    summary: "Confirm each symbol is one European listing. An empty list or an unknown symbol stops here.",
     skip: null,
-    example: "tickers: [SAMPLE.PA]\nstate: resolved",
+    example: "ENEL.MI Enel SpA\nstate: resolved",
     slots: [],
   },
   {
     id: "load",
     title: "Load current statements",
     state: "ingested",
-    summary: "Pull the current statement snapshot. A failed load stays on the row as an error.",
+    summary: "Pull the snapshot from the source plugged on Sources. A failed load stays on the row as an error.",
     skip: null,
-    example: "SAMPLE.PA  Sample SA\ncurrency: EUR\nannual years: 4\neps: 3.10, 3.48, 3.90, 4.36\nrevenue: 100, 111, 123, 137\nstate: ingested",
-    slots: [],
+    example: "SAMPLE.PA  Sample SA\nsource: Yahoo\ncurrency: EUR\nannual years: 4\neps: 3.10, 3.48, 3.90, 4.36\nrevenue: 100, 111, 123, 137\nstate: ingested",
+    slots: [
+      {
+        id: "source",
+        title: "Source",
+        kind: "fixed",
+        bound: "the plugged source",
+        callsite: null,
+        steps: ["read the plugged source", "pull the current snapshot"],
+        note: "The load step calls this source and no other. Yahoo is plugged until another card is installed. It is not an agent.",
+        example: "source: Yahoo\ncurrency: EUR\nannual years: 4\nstate: ingested",
+      },
+    ],
   },
   {
     id: "normalize",
@@ -279,6 +290,16 @@ export const FLOW: FlowStep[] = [
     slots: [],
   },
 ];
+
+export function withPluggedSource(label: string): FlowStep[] {
+  return FLOW.map((step) => {
+    if (step.id !== "load") return step;
+    return {
+      ...step,
+      slots: step.slots.map((slot) => (slot.id === "source" ? { ...slot, bound: label } : slot)),
+    };
+  });
+}
 
 export const FLOW_ASIDE =
   "After a decision, a known event that hits a stored kill criterion sets the row stale. It does not change the category or the weight.";

@@ -6,7 +6,7 @@ Categories and growth bands are the ones in *One Up on Wall Street*. The first u
 
 ## Run
 
-Python is a uv project. The API is FastAPI.
+Python is a uv project. The API is FastAPI. Postgres is SQLModel on SQLAlchemy, and Alembic applies the schema when the API starts. A run still reads the saved files.
 
 ```powershell
 uv sync

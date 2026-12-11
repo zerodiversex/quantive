@@ -1,11 +1,11 @@
 """Neon Postgres for the long-running API.
 
-App traffic uses the pooled DATABASE_URL. PgBouncer is the pool, so the API
-opens that connection on the calling thread. Prepared statements stay off
-because the pooler is in transaction mode.
+App traffic uses the pooled DATABASE_URL through SQLModel. Alembic uses the
+direct URL, because PgBouncer is already the pool and schema changes need a
+session connection. Prepared statements stay off in transaction-mode pooling.
 
-Saved files stay on disk. copy_saved writes a second copy of that JSON into
-local_state. A database failure leaves the file in place.
+Saved files stay on disk and are what a run reads. copy_saved writes the same
+payload into the research tables. A database failure leaves the file in place.
 """
 
 from __future__ import annotations
@@ -16,13 +16,14 @@ import threading
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-import psycopg
-from psycopg.types.json import Json
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import NullPool
+from sqlmodel import Session
 
 _lock = threading.Lock()
-_conn: psycopg.Connection | None = None
+_engine: Engine | None = None
 _schema_ready = False
-_SCHEMA = (Path(__file__).parent / "sql" / "001_local_state.sql").read_text(encoding="utf-8")
 
 
 def repo_root() -> Path:
@@ -60,101 +61,105 @@ def app_database_url(url: str) -> str:
     return urlunparse(parts._replace(query=query))
 
 
-def _open() -> psycopg.Connection:
-    global _conn
+def sqlalchemy_url(url: str) -> str:
+    """Point a Neon URL at the psycopg driver SQLAlchemy already uses."""
+    cleaned = app_database_url(url)
+    if cleaned.startswith("postgresql+psycopg://"):
+        return cleaned
+    if cleaned.startswith("postgresql://"):
+        return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+    if cleaned.startswith("postgres://"):
+        return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+    return cleaned
+
+
+def app_sqlalchemy_url() -> str:
     load_local_env()
-    url = os.environ.get("DATABASE_URL")
-    if not url:
+    raw = os.environ.get("DATABASE_URL")
+    if not raw:
         raise RuntimeError("DATABASE_URL is not set")
-    if _conn is None or _conn.closed:
-        _conn = psycopg.connect(
-            app_database_url(url),
-            prepare_threshold=None,
-            connect_timeout=20,
-            autocommit=True,
-        )
-    return _conn
+    return sqlalchemy_url(raw)
+
+
+def direct_database_url() -> str:
+    """Schema changes use the unpooled host. App traffic stays on the pooler."""
+    load_local_env()
+    raw = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
+    if not raw:
+        raise RuntimeError("DATABASE_URL is not set")
+    return sqlalchemy_url(raw)
 
 
 def copy_saved(kind: str, key: str, path: Path, payload: object, root: Path) -> None:
-    """Store one local file in Postgres. The file write has already succeeded."""
-    try:
-        relative = path.resolve().relative_to(root.resolve()).as_posix()
-    except ValueError:
-        relative = path.as_posix()
+    """Store one local file in the research tables. The file write has already succeeded."""
+    del path, root
     try:
         _ensure_schema()
         body = json.loads(json.dumps(payload, default=str))
+        if not isinstance(body, dict):
+            body = {"value": body}
         with _lock:
-            connection = _open()
-            connection.execute(
-                """
-                insert into local_state (kind, item_key, local_path, body)
-                values (%s, %s, %s, %s)
-                on conflict (kind, item_key) do update set
-                    local_path = excluded.local_path,
-                    body = excluded.body,
-                    updated_at = now()
-                """,
-                (kind, key, relative, Json(body)),
-            )
+            with Session(_engine_for_app()) as session:
+                from quantive.store import save_payload
+
+                save_payload(session, kind, key, body)
+                session.commit()
     except Exception:
         close()
 
 
-def read_saved(kind: str, key: str) -> dict | None:
-    """Return one copied row. The app still reads the local file."""
-    with _lock:
+def sync_catalog() -> None:
+    """Write the agents, styles, and sources this process loaded. A failure leaves them unchanged."""
+    try:
         _ensure_schema()
-        row = _open().execute(
-            """
-            select kind, item_key, local_path, body
-            from local_state
-            where kind = %s and item_key = %s
-            """,
-            (kind, key),
-        ).fetchone()
-    if row is None:
-        return None
-    return {"kind": row[0], "item_key": row[1], "local_path": row[2], "body": row[3]}
+        from quantive.store import sync_rows
 
-
-def delete_saved(kind: str, key: str) -> None:
-    with _lock:
-        _ensure_schema()
-        _open().execute(
-            "delete from local_state where kind = %s and item_key = %s",
-            (kind, key),
-        )
+        with _lock:
+            with Session(_engine_for_app()) as session:
+                sync_rows(session)
+                session.commit()
+    except Exception:
+        close()
 
 
 def _ensure_schema() -> None:
     global _schema_ready
     if _schema_ready:
         return
-    load_local_env()
-    direct = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
-    if not direct:
-        raise RuntimeError("DATABASE_URL is not set")
-    with psycopg.connect(
-        app_database_url(direct),
-        prepare_threshold=None,
-        connect_timeout=20,
-        autocommit=True,
-    ) as connection:
-        connection.execute(_SCHEMA)
-    _schema_ready = True
+    with _lock:
+        if _schema_ready:
+            return
+        _migrate()
+        _schema_ready = True
+
+
+def _migrate() -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    location = Path(__file__).resolve().parent / "migrations"
+    config = Config(str(repo_root() / "alembic.ini"))
+    config.set_main_option("script_location", str(location))
+    command.upgrade(config, "head")
+
+
+def _engine_for_app() -> Engine:
+    global _engine
+    if _engine is None:
+        _engine = create_engine(
+            app_sqlalchemy_url(),
+            poolclass=NullPool,
+            connect_args={"prepare_threshold": None, "connect_timeout": 20},
+        )
+    return _engine
 
 
 def ping() -> dict[str, str | bool]:
-    with _lock:
-        try:
-            row = _query(_open())
-        except psycopg.Error:
-            close()
-            row = _query(_open())
-    if row is None:
-        raise RuntimeError("Database returned no row")
+    load_local_env()
+    with Session(_engine_for_app()) as session:
+        row = session.execute(
+            text("select current_database(), current_setting('server_version')")
+        ).one()
     return {
         "ok": True,
         "database": row[0],
@@ -163,14 +168,9 @@ def ping() -> dict[str, str | bool]:
     }
 
 
-def _query(conn: psycopg.Connection):
-    return conn.execute(
-        "select current_database(), current_setting('server_version')"
-    ).fetchone()
-
-
 def close() -> None:
-    global _conn
-    if _conn is not None and not _conn.closed:
-        _conn.close()
-    _conn = None
+    global _engine
+    with _lock:
+        if _engine is not None:
+            _engine.dispose()
+        _engine = None

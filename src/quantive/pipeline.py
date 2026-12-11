@@ -21,6 +21,7 @@ from quantive.backtest import run_backtest
 from quantive.book import build_book, write_book
 from quantive.claims import claims_from_quotes
 from quantive.data.provider import AsOfNotSupported, require_current
+from quantive.data.sources import SOURCES, UnknownSource
 from quantive.dossier import NEWS_FAILED, fetch_headlines, stamp_last_run, write_news, write_record, write_statements
 from quantive.filings import EsefReader
 from quantive.gate import apply_gate
@@ -72,6 +73,9 @@ class RunContext:
     industry: object = None
     depth: str = "dossier"
     style: str = "lynch"
+    source: str = "yahoo"
+    source_key: str = ""
+    sources: object = None
     loaded: list = field(default_factory=list)
     rows: list[ClassificationRow] = field(default_factory=list)
     saved: bool = False
@@ -102,6 +106,9 @@ def run_classification(
     industry=None,
     depth: str = "dossier",
     style: str = "lynch",
+    source: str = "yahoo",
+    source_key: str = "",
+    sources=None,
 ) -> RunRecord:
     run, ctx = open_classification(
         tickers,
@@ -120,6 +127,9 @@ def run_classification(
         industry=industry,
         depth=depth,
         style=style,
+        source=source,
+        source_key=source_key,
+        sources=sources,
     )
     return finish_classification(run, ctx)
 
@@ -141,6 +151,9 @@ def open_classification(
     industry=None,
     depth: str = "dossier",
     style: str = "lynch",
+    source: str = "yahoo",
+    source_key: str = "",
+    sources=None,
 ) -> tuple[Run, RunContext]:
     """Create the run and write it before the first step, so a poll can see it."""
     if style not in DEFAULT.styles:
@@ -166,6 +179,9 @@ def open_classification(
         industry=industry,
         depth=depth if depth in {"screen", "dossier"} else "dossier",
         style=style,
+        source=source,
+        source_key=source_key,
+        sources=sources,
     )
     ctx.registry = DEFAULT.freeze()
     run.save()
@@ -184,15 +200,26 @@ def finish_classification(run: Run, ctx: RunContext) -> RunRecord:
 
 def _workers(ctx: RunContext, run: Run) -> dict:
     def resolve() -> str:
-        run.note("Checking the ticker list")
+        from quantive.lookup import ListingCache, Unconfirmed, confirm_tickers, quote_symbol
+
+        run.note("Confirming each listing")
         require_current(ctx.as_of)
         if not ctx.tickers:
             raise StopRun("No tickers.")
-        return f"{len(ctx.tickers)} tickers"
+        cache = ListingCache(ctx.output_dir / "cache" / "listings", output_dir=ctx.output_dir)
+        try:
+            found = confirm_tickers(ctx.tickers, quoter=cache.quotes(quote_symbol))
+        except Unconfirmed as exc:
+            raise StopRun(str(exc)) from exc
+        return ", ".join(f"{item.symbol} {item.name}" for item in found)
 
     def load() -> str:
         listed = ", ".join(ctx.tickers) or "none"
         run.note(f"{listed} · Statements · loading the current report")
+        try:
+            ctx.provider = _provider_for(ctx)
+        except UnknownSource as exc:
+            raise StopRun(str(exc)) from exc
         ctx.loaded = _load_all(ctx)
         ctx.rows = [_row_from_loaded(ticker, item, ctx.style) for ticker, item in zip(ctx.tickers, ctx.loaded)]
         failures = sum(1 for item in ctx.loaded if item[0] == "error")
@@ -384,6 +411,14 @@ def _workers(ctx: RunContext, run: Run) -> dict:
         "book": book,
         "backtest": backtest,
     }
+
+
+def _provider_for(ctx: RunContext):
+    """Use an injected provider, or build the plugged source card."""
+    if ctx.provider is not None:
+        return ctx.provider
+    catalog = SOURCES if ctx.sources is None else ctx.sources
+    return catalog.build(ctx.source, ctx.output_dir, key=ctx.source_key)
 
 
 def _load_all(ctx: RunContext) -> list:

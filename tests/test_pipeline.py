@@ -251,8 +251,8 @@ def test_api_classifies_with_a_fake_provider(tmp_path):
     assert rows["BROKEN.PA"]["scores"] is None
     assert rows["OR.PA"]["story"]["headline"] == "This should be a fast grower."
     assert rows["OR.PA"]["story"]["status"] == "written"
-    assert rows["OR.PA"]["pegy_band"] == "fair"
-    assert rows["OR.PA"]["pegy"] == pytest.approx(10 / 13)
+    assert rows["OR.PA"]["pegy_band"] == "okay"
+    assert rows["OR.PA"]["pegy"] == pytest.approx(10 / 15)
     assert rows["BROKEN.PA"]["error"] == "no statements"
     assert rows["BROKEN.PA"]["category"] is None
     assert (tmp_path / "classifications.csv").exists()
